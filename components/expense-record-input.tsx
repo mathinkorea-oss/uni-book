@@ -131,6 +131,10 @@ export function ExpenseRecordInput({
           {sending ? "기록 중…" : "기록하기"}
         </button>
       </form>
+      <p className="mt-2 text-xs leading-relaxed text-brand-muted">
+        지출 기록용입니다. 「가장 많이 쓴 분류는?」 같은 통계 질문은{" "}
+        <span className="text-brand-ink">통계</span> 탭 AI 통계에서 하세요.
+      </p>
     </div>
   );
 }

@@ -44,7 +44,7 @@ export function ExpandToggleButton({
       onClick={onToggle}
       aria-expanded={expanded}
       aria-controls={controlsId}
-      className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-0.5 rounded-[10px] px-2 text-sm text-brand-green hover:bg-brand-user-bubble ${className}`}
+      className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-[10px] px-3 text-base font-semibold text-brand-green hover:bg-brand-user-bubble ${className}`}
     >
       <span>{expanded ? hideLabel : showLabel}</span>
       <Chevron up={expanded} />

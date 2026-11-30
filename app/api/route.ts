@@ -15,6 +15,7 @@ import {
   buildStatsAnswerPrompt,
   formatExpensesForStats,
 } from "@/lib/gemini-stats";
+import { evaluateAndPersistSpendingAlertsSafe } from "@/lib/spending-alerts-server";
 import {
   generateJsonWithFallback,
   generateTextWithFallback,
@@ -234,6 +235,13 @@ export async function POST(request: Request) {
         },
       });
     }
+
+    await evaluateAndPersistSpendingAlertsSafe(
+      supabase,
+      user.id,
+      { triggerDate: analysis.date },
+      "expense_chat_save",
+    );
 
     const reply = formatSavedMessage(
       analysis.date,

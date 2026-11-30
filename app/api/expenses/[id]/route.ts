@@ -7,6 +7,7 @@ import {
 import { buildSmsSemanticKey } from "@/lib/sms-semantic-key";
 import { assertUserOwnsCard } from "@/lib/user-cards-server";
 import { EXPENSE_SELECT } from "@/lib/supabase/client";
+import { evaluateAndPersistSpendingAlertsSafe } from "@/lib/spending-alerts-server";
 import { isAuthError, requireUser } from "@/lib/supabase/route-auth";
 
 type PatchBody = {
@@ -50,7 +51,7 @@ export async function PATCH(
   const { data: current } = await supabase
     .from("expenses")
     .select(
-      "id, card_id, sms_semantic_key, sms_confirmed_year, payment_time, sms_fingerprint, category_code, category_user_set, category_needs_review",
+      "id, date, card_id, sms_semantic_key, sms_confirmed_year, payment_time, sms_fingerprint, category_code, category_user_set, category_needs_review",
     )
     .eq("id", id)
     .maybeSingle();
@@ -159,6 +160,20 @@ export async function PATCH(
     );
   }
 
+  const previousDate = current.date as string;
+  const nextDate = data.date;
+
+  await evaluateAndPersistSpendingAlertsSafe(
+    supabase,
+    user.id,
+    {
+      fullCurrentPeriods: true,
+      triggerDate: nextDate,
+      previousDate: previousDate !== nextDate ? previousDate : undefined,
+    },
+    "expense_patch",
+  );
+
   return NextResponse.json({ expense: data });
 }
 
@@ -190,6 +205,13 @@ export async function DELETE(
       { status: 403 },
     );
   }
+
+  await evaluateAndPersistSpendingAlertsSafe(
+    supabase,
+    auth.user.id,
+    { fullCurrentPeriods: true },
+    "expense_delete",
+  );
 
   return NextResponse.json({ deleted: true, id: result.id ?? id });
 }

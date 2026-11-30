@@ -9,6 +9,14 @@ import { CardSmsSheet } from "@/components/card-sms-sheet";
 import { ExpenseRecordInput } from "@/components/expense-record-input";
 import { LogoutButton } from "@/components/logout-button";
 import {
+  MobileBottomNav,
+  type MobileNavTab,
+} from "@/components/mobile-bottom-nav";
+import { SpendingAlertDateWarning } from "@/components/spending-alert-date-warning";
+import { SpendingAlertInboxSheet } from "@/components/spending-alert-inbox-sheet";
+import { SpendingAlertSettingsSheet } from "@/components/spending-alert-settings-sheet";
+import { createClient } from "@/lib/supabase/client";
+import {
   formatMonthLabel,
   viewMonthFromExpenseDate,
   type ViewMonth,
@@ -21,6 +29,20 @@ type ChatMessage = {
   savedSuccess?: boolean;
 };
 
+function BellIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path
+        d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .53-.21 1.04-.59 1.41L4 17h5m6 0v1a3 3 0 11-6 0v-1"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export default function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -30,6 +52,14 @@ export default function Home() {
     null,
   );
   const [cardSmsOpen, setCardSmsOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileNavTab>("home");
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [alertEvaluationBlocked, setAlertEvaluationBlocked] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
+  const [cardsForAlerts, setCardsForAlerts] = useState<
+    import("@/lib/cards").UserCardRow[]
+  >([]);
 
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -37,8 +67,39 @@ export default function Home() {
   const usageRef = useRef<UsageSectionHandle | null>(null);
   const prevMessageCount = useRef(0);
 
+  const refreshAlertsState = useCallback(async () => {
+    try {
+      const res = await fetch("/api/spending-alerts/notifications?unread=1");
+      const data = (await res.json()) as { unreadCount?: number };
+      if (res.ok && typeof data.unreadCount === "number") {
+        setUnreadAlerts(data.unreadCount);
+      }
+    } catch {
+      /* 마이그레이션 미적용 시 무시 */
+    }
+    try {
+      const res = await fetch("/api/spending-alerts/settings");
+      const data = (await res.json()) as {
+        settings?: { saved_at: string | null };
+        alertEvaluationBlocked?: boolean;
+      };
+      if (res.ok && data.settings?.saved_at) {
+        setAlertEvaluationBlocked(Boolean(data.alertEvaluationBlocked));
+      } else {
+        setAlertEvaluationBlocked(false);
+      }
+    } catch {
+      setAlertEvaluationBlocked(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAlertsState();
+  }, [refreshAlertsState]);
+
   const handleUsageReady = useCallback((handle: UsageSectionHandle) => {
     usageRef.current = handle;
+    setCardsForAlerts(handle.getCards());
   }, []);
 
   const showChatPanel = messages.length > 0 || sending;
@@ -50,6 +111,12 @@ export default function Home() {
     prevMessageCount.current = messages.length;
     el.scrollTop = el.scrollHeight;
   }, [messages, sending]);
+
+  async function handleLogout() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    window.location.href = "/login";
+  }
 
   async function handleSend(e?: React.FormEvent) {
     e?.preventDefault();
@@ -122,6 +189,7 @@ export default function Home() {
             setSavedOtherMonth(savedVm);
           }
           await usageRef.current?.reload();
+          await refreshAlertsState();
           const hint = usageRef.current?.getFilterMismatchHint(cardId);
           if (hint) {
             setMessages((prev) => [
@@ -159,10 +227,11 @@ export default function Home() {
     if (savedVm) {
       setSavedOtherMonth(savedVm);
     }
-  if (savedCardId) {
+    if (savedCardId) {
       usageRef.current?.persistSaveCardId(savedCardId);
     }
     await usageRef.current?.reload();
+    await refreshAlertsState();
     const hint = usageRef.current?.getFilterMismatchHint(savedCardId);
     setMessages((prev) => [
       ...prev,
@@ -188,8 +257,53 @@ export default function Home() {
           <h1 className="min-w-0 flex-1 whitespace-nowrap text-[1.125rem] font-bold leading-none tracking-tight text-brand-ink min-[360px]:text-[1.25rem] sm:text-[1.375rem]">
             유니더노트
           </h1>
-          <LogoutButton />
+          <button
+            type="button"
+            onClick={() => setInboxOpen(true)}
+            className="relative flex min-h-11 min-w-11 items-center justify-center rounded-[10px] text-brand-ink hover:bg-brand-user-bubble"
+            aria-label={
+              unreadAlerts > 0
+                ? `알림함, 읽지 않음 ${unreadAlerts}건`
+                : "알림함"
+            }
+          >
+            <BellIcon />
+            {unreadAlerts > 0 ? (
+              <span className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-green px-1 text-[10px] font-bold text-white">
+                {unreadAlerts > 9 ? "9+" : unreadAlerts}
+              </span>
+            ) : null}
+          </button>
+          <div className="hidden lg:block">
+            <LogoutButton />
+          </div>
         </div>
+        <nav
+          className="mx-auto mt-2 hidden max-w-6xl gap-1 border-t border-brand-border pt-2 lg:flex"
+          aria-label="데스크톱 메뉴"
+        >
+          {(
+            [
+              ["home", "홈"],
+              ["query", "조회"],
+              ["stats", "통계"],
+              ["all", "전체"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMobileTab(id)}
+              className={`min-h-11 rounded-[10px] px-4 text-sm font-semibold ${
+                mobileTab === id
+                  ? "bg-brand-green text-white"
+                  : "text-brand-muted hover:bg-brand-user-bubble"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </header>
 
       {monthMovedNotice && (
@@ -200,6 +314,14 @@ export default function Home() {
           {formatMonthLabel(monthMovedNotice)} 내역으로 이동했습니다.
         </p>
       )}
+
+      {alertEvaluationBlocked ? (
+        <div className="border-b border-brand-border bg-brand-surface px-4 py-2">
+          <div className="mx-auto max-w-6xl">
+            <SpendingAlertDateWarning />
+          </div>
+        </div>
+      ) : null}
 
       <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-hidden">
         <aside
@@ -213,6 +335,13 @@ export default function Home() {
             onSavedOtherMonthChange={setSavedOtherMonth}
             onMonthMovedNotice={setMonthMovedNotice}
             onReady={handleUsageReady}
+            mobileTab={mobileTab}
+            onOpenQueryTab={() => setMobileTab("query")}
+            onAlertsRefresh={() => void refreshAlertsState()}
+            onAlertEvaluationBlocked={setAlertEvaluationBlocked}
+            onOpenAlertSettings={() => setAlertSettingsOpen(true)}
+            onOpenInbox={() => setInboxOpen(true)}
+            onLogout={() => void handleLogout()}
             recordInput={({ cards, saveCardId, onSaveCardIdChange }) => (
               <ExpenseRecordInput
                 input={input}
@@ -229,61 +358,63 @@ export default function Home() {
           />
         </aside>
 
-        {showChatPanel && (
-        <section
-          className="flex min-h-0 min-w-0 flex-1 flex-col bg-brand-surface lg:min-h-0"
-          aria-label="기록 대화"
-        >
-          <div
-            ref={chatScrollRef}
-            className="max-h-[min(50vh,480px)] flex-1 overflow-y-auto px-3 py-3 sm:px-4 lg:max-h-none lg:min-h-0 lg:py-4"
-            role="log"
-            aria-live="polite"
+        {showChatPanel ? (
+          <section
+            className="flex min-h-0 min-w-0 flex-1 flex-col bg-brand-surface lg:min-h-0"
+            aria-label="기록 대화"
           >
-            <div className="mx-auto flex w-full max-w-xl min-w-0 flex-col gap-2">
-              {messages.map((msg) => {
-                const isUser = msg.role === "user";
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex ${isUser ? "justify-end" : "justify-start"}`}
-                  >
+            <div
+              ref={chatScrollRef}
+              className="max-h-[min(40vh,360px)] flex-1 overflow-y-auto px-3 py-3 sm:px-4 lg:max-h-none lg:py-4"
+              role="log"
+              aria-live="polite"
+            >
+              <div className="mx-auto flex w-full max-w-xl min-w-0 flex-col gap-2">
+                {messages.map((msg) => {
+                  const isUser = msg.role === "user";
+                  return (
                     <div
-                      className={`max-w-[90%] min-w-0 whitespace-pre-wrap rounded-[12px] text-base leading-relaxed ${
-                        isUser
-                          ? "rounded-br-[4px] bg-brand-user-bubble px-3.5 py-2.5 text-brand-ink"
-                          : "rounded-bl-[4px] bg-brand-bot-bubble px-3.5 py-2.5 text-brand-ink"
-                      }`}
+                      key={msg.id}
+                      className={`flex ${isUser ? "justify-end" : "justify-start"}`}
                     >
-                      {msg.savedSuccess && (
-                        <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-brand-green">
-                          <span
-                            aria-hidden
-                            className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-brand-green text-[10px] text-white"
-                          >
-                            ✓
-                          </span>
-                          저장되었습니다
-                        </p>
-                      )}
-                      {msg.content}
+                      <div
+                        className={`max-w-[90%] min-w-0 whitespace-pre-wrap rounded-[12px] text-base leading-relaxed ${
+                          isUser
+                            ? "rounded-br-[4px] bg-brand-user-bubble px-3.5 py-2.5 text-brand-ink"
+                            : "rounded-bl-[4px] bg-brand-bot-bubble px-3.5 py-2.5 text-brand-ink"
+                        }`}
+                      >
+                        {msg.savedSuccess ? (
+                          <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-brand-green">
+                            <span
+                              aria-hidden
+                              className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-brand-green text-[10px] text-white"
+                            >
+                              ✓
+                            </span>
+                            저장되었습니다
+                          </p>
+                        ) : null}
+                        {msg.content}
+                      </div>
+                    </div>
+                  );
+                })}
+                {sending ? (
+                  <div className="flex justify-start">
+                    <div className="rounded-[12px] rounded-bl-[4px] bg-brand-bot-bubble px-4 py-2.5 text-sm text-brand-muted">
+                      기록 중…
                     </div>
                   </div>
-                );
-              })}
-              {sending && (
-                <div className="flex justify-start">
-                  <div className="rounded-[12px] rounded-bl-[4px] bg-brand-bot-bubble px-4 py-2.5 text-sm text-brand-muted">
-                    기록 중…
-                  </div>
-                </div>
-              )}
-              <div ref={chatEndRef} className="h-1 shrink-0" aria-hidden />
+                ) : null}
+                <div ref={chatEndRef} className="h-1 shrink-0" aria-hidden />
+              </div>
             </div>
-          </div>
-        </section>
-        )}
+          </section>
+        ) : null}
       </div>
+
+      <MobileBottomNav active={mobileTab} onChange={setMobileTab} />
 
       <CardSmsSheet
         open={cardSmsOpen}
@@ -292,6 +423,20 @@ export default function Home() {
         onSaved={(expense, date) => {
           void handleCardSmsSaved(date, expense.card_id);
         }}
+      />
+
+      <SpendingAlertInboxSheet
+        open={inboxOpen}
+        onClose={() => setInboxOpen(false)}
+        onUnreadChange={() => void refreshAlertsState()}
+        alertEvaluationBlocked={alertEvaluationBlocked}
+      />
+
+      <SpendingAlertSettingsSheet
+        open={alertSettingsOpen}
+        onClose={() => setAlertSettingsOpen(false)}
+        cards={cardsForAlerts}
+        onSaved={() => void refreshAlertsState()}
       />
     </div>
   );

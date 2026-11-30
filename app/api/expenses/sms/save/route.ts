@@ -19,6 +19,7 @@ import {
 import { buildSmsSemanticKey } from "@/lib/sms-semantic-key";
 import { assertUserOwnsCard, ensureUserCards } from "@/lib/user-cards-server";
 import { EXPENSE_SELECT } from "@/lib/supabase/client";
+import { evaluateAndPersistSpendingAlertsSafe } from "@/lib/spending-alerts-server";
 import { isAuthError, requireUser } from "@/lib/supabase/route-auth";
 
 type SaveBody = {
@@ -373,6 +374,13 @@ export async function POST(request: Request) {
     cardId,
     fingerprint,
     confirmedYear,
+  );
+
+  await evaluateAndPersistSpendingAlertsSafe(
+    supabase,
+    user.id,
+    { triggerDate: inserted.date },
+    "expense_sms_save",
   );
 
   return NextResponse.json({

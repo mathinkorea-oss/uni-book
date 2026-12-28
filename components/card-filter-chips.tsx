@@ -44,6 +44,7 @@ function FilterChip({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`inline-flex h-11 min-w-11 items-center justify-center rounded-[10px] px-3 text-sm font-medium ${
         active

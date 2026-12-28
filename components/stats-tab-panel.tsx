@@ -21,7 +21,6 @@ type Props = {
   range: DateRange;
   entries: ExpenseRow[];
   cards: UserCardRow[];
-  cardFiltered: ExpenseRow[];
   categoryFilter: string;
   cardFilterLabel: string;
   categoryFilterLabel: string;
@@ -43,7 +42,6 @@ export function StatsTabPanel({
   range,
   entries,
   cards,
-  cardFiltered,
   categoryFilter,
   cardFilterLabel,
   categoryFilterLabel,
@@ -60,10 +58,6 @@ export function StatsTabPanel({
   onStatsAiAsk,
 }: Props) {
   const categoryFilterActive = categoryFilter !== "all";
-  const statsEntries = categoryFilterActive
-    ? cardFiltered.filter((e) => (e.category_code ?? "other") === categoryFilter)
-    : cardFiltered;
-
   return (
     <div className="min-w-0 pb-2">
       <h2 className="mb-1 text-lg font-bold text-brand-ink">통계</h2>
@@ -102,7 +96,7 @@ export function StatsTabPanel({
       <section className="mb-3">
         <h3 className="mb-2 text-base font-semibold text-brand-ink">분류별 통계</h3>
         <CategoryPeriodStats
-          entries={statsEntries}
+          entries={entries}
           categoryOptions={filterCategoryOptions}
         />
       </section>

@@ -54,10 +54,12 @@ export function sumByWeekdayInMonth(
   return sums;
 }
 
+const amountFormatter = new Intl.NumberFormat("ko-KR");
+
 export function formatWon(amount: number): string {
-  return `${new Intl.NumberFormat("ko-KR").format(amount)}원`;
+  return `${amountFormatter.format(amount)}원`;
 }
 
 export function formatAmountNumber(amount: number): string {
-  return new Intl.NumberFormat("ko-KR").format(amount);
+  return amountFormatter.format(amount);
 }

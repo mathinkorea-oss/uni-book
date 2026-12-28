@@ -26,7 +26,7 @@ import { CategoryManageSheet } from "@/components/category-manage-sheet";
 import { ExpenseEditSheet } from "@/components/expense-edit-sheet";
 import { AllMenuPanel } from "@/components/all-menu-panel";
 import { ExpenseSummaryCard } from "@/components/expense-summary-card";
-import { QuerySettingsForm } from "@/components/query-settings-form";
+import { QueryFilterButtons, QuerySettingsForm, type QueryField } from "@/components/query-settings-form";
 import { StatsTabPanel } from "@/components/stats-tab-panel";
 import type { MobileNavTab } from "@/components/mobile-bottom-nav";
 import type { PeriodPreset } from "@/lib/expense-period";
@@ -35,7 +35,7 @@ import {
   kstTodayYmd,
   kstViewMonth,
   resolvePeriodRange,
-  type DateRange,
+  formatPeriodLabel,
 } from "@/lib/expense-period";
 import {
   mergeCategoryOptions,
@@ -50,13 +50,13 @@ import {
 import { expenseTextParts } from "@/lib/expense-parse";
 import {
   formatDateWithWeekday,
+  formatWon,
   sumByWeekdayInMonth,
 } from "@/lib/expense-date";
 import {
   addMonths,
   formatMonthLabel,
   isSameMonth,
-  monthDateRange,
   viewMonthFromExpenseDate,
   type ViewMonth,
 } from "@/lib/month";
@@ -76,10 +76,12 @@ import {
 } from "@/lib/ui-prefs";
 
 const MOBILE_COLLAPSED = 3;
+const QUERY_PAGE_SIZE = 20;
+const FETCH_PAGE_SIZE = 1000;
 const EXPENSE_LIST_ID = "expense-usage-list";
 
 export type UsageSectionHandle = {
-  reload: () => Promise<void>;
+  reload: () => void;
   getSortMode: () => SortMode;
   getCardFilter: () => CardFilter;
   getCardIdForSave: () => string | null;
@@ -101,7 +103,6 @@ type Props = {
   mobileTab: MobileNavTab;
   onOpenQueryTab: () => void;
   onAlertsRefresh?: () => void;
-  onAlertEvaluationBlocked?: (blocked: boolean) => void;
   onOpenAlertSettings?: () => void;
   onOpenInbox?: () => void;
   onLogout?: () => void;
@@ -165,24 +166,8 @@ function CategoryBadge({
   );
 }
 
-function SortableRow({
-  entry,
-  manualMode,
-  filterActive,
-  cardLabel,
-  installmentMonths,
-  categoryLabel,
-  onEdit,
-  onDelete,
-  deleteConfirmOpen,
-  onMoveUp,
-  onMoveDown,
-  disableUp,
-  disableDown,
-}: {
+type ExpenseListRowProps = {
   entry: ExpenseRow;
-  manualMode: boolean;
-  filterActive: boolean;
   cardLabel: string;
   installmentMonths: number | null;
   categoryLabel: string;
@@ -193,36 +178,47 @@ function SortableRow({
   onMoveDown: () => void;
   disableUp: boolean;
   disableDown: boolean;
-}) {
-  const { main, note } = expenseTextParts(entry);
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: entry.id, disabled: !manualMode || filterActive });
+};
 
+function SortableRow(props: ExpenseListRowProps) {
+  const drag = useSortable({ id: props.entry.id });
+  return <ExpenseListRow {...props} drag={drag} />;
+}
+
+function ExpenseListRow({
+  entry,
+  cardLabel,
+  installmentMonths,
+  categoryLabel,
+  onEdit,
+  onDelete,
+  deleteConfirmOpen,
+  onMoveUp,
+  onMoveDown,
+  disableUp,
+  disableDown,
+  drag,
+}: ExpenseListRowProps & { drag?: ReturnType<typeof useSortable> }) {
+  const { main, note } = expenseTextParts(entry);
   return (
     <li
-      ref={setNodeRef}
+      ref={drag?.setNodeRef}
       style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
+        transform: CSS.Transform.toString(drag?.transform ?? null),
+        transition: drag?.transition,
       }}
       className={`w-full min-w-0 rounded-[12px] border border-brand-border bg-brand-surface px-3 py-2.5 ${
-        isDragging ? "bg-brand-user-bubble ring-2 ring-brand-green" : ""
+        drag?.isDragging ? "bg-brand-user-bubble ring-2 ring-brand-green" : ""
       }`}
     >
       <div className="flex items-start gap-2">
-        {manualMode && !filterActive && (
+        {drag && (
           <button
             type="button"
             className="mt-0.5 flex h-10 w-8 shrink-0 cursor-grab touch-manipulation items-center justify-center rounded-md text-brand-muted active:cursor-grabbing"
             aria-label="순서 변경 핸들"
-            {...attributes}
-            {...listeners}
+            {...drag.attributes}
+            {...drag.listeners}
           >
             ≡
           </button>
@@ -233,7 +229,7 @@ function SortableRow({
               {main}
             </p>
             <p className="max-w-[45%] shrink-0 text-right font-mono text-[0.9375rem] font-bold tabular-nums leading-tight text-brand-ink sm:text-base">
-              {new Intl.NumberFormat("ko-KR").format(entry.amount)}원
+              {formatWon(entry.amount)}
             </p>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -278,7 +274,7 @@ function SortableRow({
           </button>
         </div>
       </div>
-      {manualMode && !filterActive && (
+      {drag && (
         <div className="mt-2 flex gap-2">
           <button
             type="button"
@@ -310,7 +306,6 @@ export function ExpenseUsageSection({
   mobileTab,
   onOpenQueryTab,
   onAlertsRefresh,
-  onAlertEvaluationBlocked,
   onOpenAlertSettings,
   onOpenInbox,
   onLogout,
@@ -318,7 +313,10 @@ export function ExpenseUsageSection({
 }: Props) {
   const [viewMonth, setViewMonth] = useState<ViewMonth | null>(null);
   const [entries, setEntries] = useState<ExpenseRow[]>([]);
-  const [loadingList, setLoadingList] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [queryField, setQueryField] = useState<QueryField>("period");
+  const [queryLimit, setQueryLimit] = useState(QUERY_PAGE_SIZE);
   const [listError, setListError] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>("date");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -364,28 +362,6 @@ export function ExpenseUsageSection({
     const res = await fetch("/api/user-categories");
     const data = await res.json();
     if (data.categories) setUserCategories(data.categories as UserCategoryRow[]);
-  }, []);
-
-  const loadEntriesForRange = useCallback(async (range: DateRange) => {
-    setLoadingList(true);
-    setListError(null);
-    const { data, error } = await supabase
-      .from("expenses")
-      .select(EXPENSE_SELECT)
-      .gte("date", range.start)
-      .lte("date", range.end);
-
-    if (error) {
-      setListError(
-        error.message.includes("column")
-          ? "DB 마이그레이션이 필요합니다. supabase/migrations SQL을 실행해 주세요."
-          : "사용내역을 불러오지 못했습니다.",
-      );
-      setEntries([]);
-    } else {
-      setEntries(data ?? []);
-    }
-    setLoadingList(false);
   }, []);
 
   const periodResolved = useMemo(() => {
@@ -496,30 +472,7 @@ export function ExpenseUsageSection({
     categoryFilter,
   ]);
 
-  const triggerAlertEvaluate = useCallback(
-    async (triggerDate?: string) => {
-      try {
-        const res = await fetch("/api/spending-alerts/evaluate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ triggerDate }),
-        });
-        const data = (await res.json()) as { alertEvaluationBlocked?: boolean };
-        if (typeof data.alertEvaluationBlocked === "boolean") {
-          onAlertEvaluationBlocked?.(data.alertEvaluationBlocked);
-        }
-        onAlertsRefresh?.();
-      } catch {
-        /* 알림 테이블 미적용 시 목록 갱신은 계속 */
-      }
-    },
-    [onAlertsRefresh, onAlertEvaluationBlocked],
-  );
-
-  const reload = useCallback(async () => {
-    if (dateRange) await loadEntriesForRange(dateRange);
-    await triggerAlertEvaluate();
-  }, [loadEntriesForRange, dateRange, triggerAlertEvaluate]);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
 
   useEffect(() => {
     setClientReady(true);
@@ -590,9 +543,48 @@ export function ExpenseUsageSection({
     [cardFilter, cards],
   );
 
+  const start = dateRange?.start;
+  const end = dateRange?.end;
+  const requestKey = `${start}/${end}/${revision}`;
+  const loadingList = Boolean(dateRange) && loadedKey !== requestKey;
+
   useEffect(() => {
-    if (dateRange) void loadEntriesForRange(dateRange);
-  }, [dateRange, loadEntriesForRange]);
+    if (!start || !end) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function fetchEntries(fromDate: string, toDate: string) {
+      const rows: ExpenseRow[] = [];
+      try {
+        for (let offset = 0; ; offset += FETCH_PAGE_SIZE) {
+          const { data, error } = await supabase
+            .from("expenses")
+            .select(EXPENSE_SELECT)
+            .gte("date", fromDate)
+            .lte("date", toDate)
+            .order("id")
+            .range(offset, offset + FETCH_PAGE_SIZE - 1)
+            .abortSignal(signal);
+          if (signal.aborted) return;
+          if (error) throw new Error(error.message);
+          rows.push(...(data ?? []));
+          if (!data || data.length < FETCH_PAGE_SIZE) break;
+        }
+        setEntries(rows);
+        setListError(null);
+      } catch (error) {
+        if (signal.aborted) return;
+        setEntries([]);
+        setListError(
+          error instanceof Error && error.message.includes("column")
+            ? "DB 마이그레이션이 필요합니다. supabase/migrations SQL을 실행해 주세요."
+            : "사용내역을 불러오지 못했습니다.",
+        );
+      }
+      setLoadedKey(requestKey);
+    }
+    void fetchEntries(start, end);
+    return () => controller.abort();
+  }, [start, end, requestKey]);
 
   useEffect(() => {
     if (!dateRange || isSingleCalendarMonth(dateRange)) return;
@@ -633,7 +625,7 @@ export function ExpenseUsageSection({
   const cardFiltered = useMemo(() => {
     if (cardFilter === "all") return entries;
     const card = cards.find((c) => c.code === cardFilter);
-    if (!card) return entries;
+    if (!card) return [];
     return entries.filter((e) => e.card_id === card.id);
   }, [entries, cardFilter, cards]);
 
@@ -644,8 +636,9 @@ export function ExpenseUsageSection({
 
   const filterCategoryOptions = useMemo(() => {
     const codes = entries.map((e) => e.category_code ?? "other");
+    if (categoryFilter !== "all") codes.push(categoryFilter);
     return mergeCategoryOptions(userCategories, codes);
-  }, [userCategories, entries]);
+  }, [userCategories, entries, categoryFilter]);
 
   const filtered = useMemo(() => {
     if (categoryFilter === "all") return sorted;
@@ -653,14 +646,14 @@ export function ExpenseUsageSection({
   }, [sorted, categoryFilter]);
 
   const manualSortAllowed = Boolean(
-    dateRange && isSingleCalendarMonth(dateRange),
+    dateRange && isSingleCalendarMonth(dateRange) && !loadingList && !listError,
   );
 
   const listFilterActive =
     categoryFilter !== "all" || cardFilter !== "all";
 
-  const monthTotal = cardFiltered.reduce((s, e) => s + e.amount, 0);
-  const filteredTotal = filtered.reduce((s, e) => s + e.amount, 0);
+  const monthTotal = useMemo(() => cardFiltered.reduce((s, e) => s + e.amount, 0), [cardFiltered]);
+  const filteredTotal = useMemo(() => filtered.reduce((s, e) => s + e.amount, 0), [filtered]);
 
   const weekdaySource = categoryFilter === "all" ? cardFiltered : filtered;
   const weekdaySums = useMemo(
@@ -668,59 +661,17 @@ export function ExpenseUsageSection({
     [weekdaySource],
   );
 
-  const querySettingsSummary = useMemo(() => {
-    let periodPart: string;
-    switch (periodPreset) {
-      case "this_month":
-        periodPart = "이번 달";
-        break;
-      case "last_month":
-        periodPart = "지난달";
-        break;
-      case "last_3_months":
-        periodPart = "최근 3개월";
-        break;
-      case "month":
-        periodPart = viewMonth ? formatMonthLabel(viewMonth) : "월별";
-        break;
-      case "custom":
-        periodPart = "직접 선택";
-        break;
-      default:
-        periodPart = "이번 달";
-    }
-    const cardPart =
-      cardFilter === "all"
-        ? "전체 카드"
-        : (cards.find((c) => c.code === cardFilter)?.display_name ?? "카드");
-    const categoryPart =
-      categoryFilter === "all"
-        ? "전체 분류"
-        : resolveCategoryLabel(categoryFilter, filterCategoryOptions);
-    return `${periodPart} · ${cardPart} · ${categoryPart}`;
-  }, [
-    periodPreset,
-    viewMonth,
-    cardFilter,
-    cards,
-    categoryFilter,
-    filterCategoryOptions,
-  ]);
-
-  const showFullList =
-    sortMode === "manual" ||
-    listExpanded ||
-    filtered.length <= MOBILE_COLLAPSED;
-
+  const isQuery = mobileTab === "query";
+  const listVisible = isQuery || usageListVisible;
+  const limit = isQuery ? queryLimit : MOBILE_COLLAPSED;
   const displayList = useMemo(() => {
-    if (showFullList) return filtered;
-    return filtered.slice(0, MOBILE_COLLAPSED);
-  }, [filtered, showFullList]);
+    if (sortMode === "manual" || (!isQuery && listExpanded)) return filtered;
+    return filtered.slice(0, limit);
+  }, [filtered, sortMode, isQuery, listExpanded, limit]);
 
   const showExpandToggle =
-    usageListVisible &&
-    sortMode !== "manual" &&
-    filtered.length > MOBILE_COLLAPSED;
+    listVisible && !loadingList && !listError && sortMode !== "manual" &&
+    (isQuery ? filtered.length > queryLimit : filtered.length > MOBILE_COLLAPSED);
 
   const setWeekdayExpandedPersist = useCallback(
     (expanded: boolean) => {
@@ -758,13 +709,14 @@ export function ExpenseUsageSection({
 
   function goToMonth(vm: ViewMonth) {
     setViewMonth(vm);
+    setPeriodPreset("month");
+    setQueryLimit(QUERY_PAGE_SIZE);
     setListExpanded(false);
     onSavedOtherMonthChange(null);
   }
 
   async function persistOrder(ordered: ExpenseRow[]) {
     const payload = buildReorderPayload(ordered);
-    const prev = [...entries];
     setEntries(ordered);
     setReorderError(null);
     const res = await fetch("/api/expenses/reorder", {
@@ -773,7 +725,7 @@ export function ExpenseUsageSection({
       body: JSON.stringify({ items: payload }),
     });
     if (!res.ok) {
-      setEntries(prev);
+      reload();
       setReorderError("순서를 저장하지 못했습니다. 이전 순서로 복원했습니다.");
     }
   }
@@ -847,7 +799,8 @@ export function ExpenseUsageSection({
       setDeleteTarget(null);
       setDeleteSuccessMsg("삭제되었습니다.");
       if (editEntry?.id === targetId) setEditEntry(null);
-      await reload();
+      reload();
+      onAlertsRefresh?.();
     } catch {
       setDeleteError(
         "삭제에 실패했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.",
@@ -866,10 +819,10 @@ export function ExpenseUsageSection({
     setBackfillOpen(true);
   }
 
-  if (!viewMonth || !dateRange) {
+  if (!viewMonth) {
     return (
       <div className="bg-brand-saved-bg px-4 py-4 text-sm text-brand-muted">
-        {periodError ?? "불러오는 중…"}
+        불러오는 중…
       </div>
     );
   }
@@ -883,7 +836,24 @@ export function ExpenseUsageSection({
       ? "전체 분류"
       : resolveCategoryLabel(categoryFilter, filterCategoryOptions);
 
+  const filterLabels = {
+    period: dateRange ? formatPeriodLabel(periodPreset, dateRange, viewMonth) : "직접 선택",
+    card: cardFilterLabel,
+    category: categoryFilterLabel,
+  };
+
+  function openQueryField(field: QueryField) {
+    setQueryField(field);
+    onOpenQueryTab();
+  }
+
+  function resetListLimit() {
+    setListExpanded(false);
+    setQueryLimit(QUERY_PAGE_SIZE);
+  }
+
   const queryFormHandlers = {
+    field: queryField,
     periodPreset,
     viewMonth,
     dateRange,
@@ -894,19 +864,22 @@ export function ExpenseUsageSection({
       setPeriodPreset(next);
       if (next === "this_month") setViewMonth(kstViewMonth());
       if (next === "last_month") setViewMonth(addMonths(kstViewMonth(), -1));
-      setListExpanded(false);
+      resetListLimit();
     },
-    onViewMonthChange: (vm: ViewMonth) => {
-      goToMonth(vm);
-      if (periodPreset !== "month") setPeriodPreset("month");
+    onViewMonthChange: goToMonth,
+    onCustomStartChange: (value: string) => {
+      setCustomStart(value);
+      resetListLimit();
     },
-    onCustomStartChange: setCustomStart,
-    onCustomEndChange: setCustomEnd,
+    onCustomEndChange: (value: string) => {
+      setCustomEnd(value);
+      resetListLimit();
+    },
     cards,
     cardFilter,
     onCardFilterChange: (next: CardFilter) => {
       setCardFilter(next);
-      setListExpanded(false);
+      resetListLimit();
     },
     sortMode,
     manualSortAllowed,
@@ -914,24 +887,58 @@ export function ExpenseUsageSection({
     categoryFilter,
     onCategoryFilterChange: (code: string) => {
       setCategoryFilter(code);
-      setListExpanded(false);
+      resetListLimit();
     },
     filterCategoryOptions,
     listFilterActive,
   };
+
+  const canReorder = sortMode === "manual" && !listFilterActive;
+  const Row = canReorder ? SortableRow : ExpenseListRow;
+  const rows = dateRange && (isQuery || mobileTab === "home") && listVisible &&
+    !loadingList && !listError && filtered.length > 0 ? (
+    <ul className="flex flex-col gap-1.5">
+      {displayList.map((entry, index) => (
+        <Row
+          key={entry.id}
+          entry={entry}
+          categoryLabel={resolveCategoryLabel(
+            entry.category_code,
+            filterCategoryOptions,
+          )}
+          cardLabel={getCardLabel(cards, entry.card_id)}
+          installmentMonths={entry.installment_months ?? null}
+          onEdit={() => {
+            setDeleteError(null);
+            setEditEntry(entry);
+          }}
+          onDelete={() => {
+            setDeleteError(null);
+            setDeleteSuccessMsg(null);
+            setDeleteTarget(entry);
+          }}
+          deleteConfirmOpen={deleteTarget?.id === entry.id}
+          onMoveUp={() => moveRow(entry.id, -1)}
+          onMoveDown={() => moveRow(entry.id, 1)}
+          disableUp={index === 0}
+          disableDown={index === filtered.length - 1}
+        />
+      ))}
+    </ul>
+  ) : null;
 
   return (
     <div className="bg-brand-saved-bg px-4 py-4 pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] sm:px-5 lg:px-6 lg:pb-5">
       <div className="mx-auto w-full min-w-0 max-w-xl">
         {mobileTab === "home" ? (
           <>
-            {loadingList && !listError ? (
+            {loadingList ? (
               <p className="mb-3 text-base text-brand-muted" role="status">
                 사용내역을 불러오는 중…
               </p>
             ) : null}
 
-            {!loadingList && !listError ? (
+            {dateRange && !loadingList && !listError ? (
               <ExpenseSummaryCard
                 periodPreset={periodPreset}
                 range={dateRange}
@@ -943,19 +950,7 @@ export function ExpenseUsageSection({
               />
             ) : null}
 
-            <button
-              type="button"
-              onClick={onOpenQueryTab}
-              className="mb-3 flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-[10px] border border-brand-border bg-brand-surface px-3 text-left"
-              aria-label="조회 설정 열기"
-            >
-              <span className="truncate text-base text-brand-muted">
-                {querySettingsSummary}
-              </span>
-              <span className="shrink-0 text-base font-semibold text-brand-green">
-                조회
-              </span>
-            </button>
+            <QueryFilterButtons values={filterLabels} onSelect={openQueryField} />
 
             {recordInput?.({
               cards,
@@ -981,17 +976,17 @@ export function ExpenseUsageSection({
         {mobileTab === "query" ? (
           <>
             <h2 className="mb-3 text-lg font-bold text-brand-ink">조회</h2>
+            <QueryFilterButtons values={filterLabels} active={queryField} onSelect={setQueryField} />
             <QuerySettingsForm {...queryFormHandlers} />
           </>
         ) : null}
 
-        {mobileTab === "stats" && !loadingList && !listError ? (
+        {mobileTab === "stats" && dateRange && !loadingList && !listError ? (
           <StatsTabPanel
-            querySummary={querySettingsSummary}
+            querySummary={Object.values(filterLabels).join(" · ")}
             range={dateRange}
-            entries={cardFiltered}
-            cards={cards}
-            cardFiltered={cardFiltered}
+            entries={filtered}
+            cards={cardFilter === "all" ? cards : cards.filter((card) => card.code === cardFilter)}
             categoryFilter={categoryFilter}
             cardFilterLabel={cardFilterLabel}
             categoryFilterLabel={categoryFilterLabel}
@@ -1010,7 +1005,7 @@ export function ExpenseUsageSection({
         ) : null}
 
         {mobileTab === "stats" && loadingList ? (
-          <p className="text-brand-muted">통계를 불러오는 중…</p>
+          <p className="text-brand-muted" role="status">통계를 불러오는 중…</p>
         ) : null}
 
         {mobileTab === "all" ? (
@@ -1021,6 +1016,21 @@ export function ExpenseUsageSection({
             onAutoClassify={() => openBackfill()}
             onLogout={() => onLogout?.()}
           />
+        ) : null}
+
+        {periodError && mobileTab !== "all" && !(isQuery && queryField === "period") ? (
+          <button type="button" className="mb-2 min-h-11 text-left text-sm text-brand-green"
+            onClick={() => openQueryField("period")}>
+            {periodError} · 기간 선택
+          </button>
+        ) : null}
+        {dateRange && !loadingList && listError && mobileTab !== "all" ? (
+          <div className="mb-2 flex items-center gap-3 text-sm" role="alert">
+            <span>{listError}</span>
+            <button type="button" className="min-h-11 font-semibold text-brand-green" onClick={reload}>
+              다시 시도
+            </button>
+          </div>
         ) : null}
 
         {reorderError ? (
@@ -1047,18 +1057,20 @@ export function ExpenseUsageSection({
           </p>
         ) : null}
 
-        {mobileTab === "home" ? (
+        {dateRange && (mobileTab === "home" || isQuery) ? (
           <>
             <div className="mb-1 flex min-w-0 items-center justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-base font-semibold text-brand-ink">
-                  최근 사용내역
+                  {isQuery ? "조회 결과" : "최근 사용내역"}
                 </h3>
-                <p className="text-sm text-brand-muted">
-                  {loadingList ? "…" : `${filtered.length}건`}
+                <p className="text-sm text-brand-muted" role="status">
+                  {loadingList ? "조회 중…" : listError ? "" : isQuery
+                    ? `${filtered.length}건 · 합계 ${formatWon(filteredTotal)}`
+                    : `${filtered.length}건`}
                 </p>
               </div>
-              {sortMode !== "manual" ? (
+              {!isQuery && sortMode !== "manual" ? (
                 <ExpandToggleButton
                   expanded={usageListVisible}
                   onToggle={toggleUsageListVisible}
@@ -1067,84 +1079,41 @@ export function ExpenseUsageSection({
               ) : null}
             </div>
 
-            {sortMode === "manual" ? (
+            {sortMode === "manual" && !listFilterActive ? (
               <p className="mb-2 text-sm leading-relaxed text-brand-muted">
-                직접 정렬 중에는 목록을 숨길 수 없어요. 날짜순으로 바꾸면 다시
-                접을 수 있습니다.
+                {isQuery ? "전체 카드·전체 분류에서는 항목의 순서를 바꿀 수 있습니다." : "직접 정렬 중에는 전체 내역이 표시됩니다."}
               </p>
             ) : null}
 
-            {usageListVisible && loadingList ? (
+            {listVisible && loadingList ? (
               <p className="text-sm text-brand-muted">불러오는 중…</p>
-            ) : usageListVisible && listError ? (
-              <p className="text-sm text-[#b3261e]">{listError}</p>
-            ) : usageListVisible && filtered.length === 0 ? (
+            ) : listVisible && !listError && filtered.length === 0 ? (
               <p className="text-sm text-brand-muted">
-                아직 기록이 없어요. 첫 사용내역을 남겨보세요.
+                {isQuery ? "선택한 조건에 맞는 사용내역이 없습니다." : "아직 기록이 없어요. 첫 사용내역을 남겨보세요."}
               </p>
             ) : null}
 
             <div id={EXPENSE_LIST_ID} ref={listTopRef}>
-              {usageListVisible &&
-              !loadingList &&
-              !listError &&
-              filtered.length > 0 ? (
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
-          >
-            <SortableContext
-              items={displayList.map((e) => e.id)}
-              strategy={verticalListSortingStrategy}
-            >
-              <ul className="flex flex-col gap-1.5">
-              {displayList.map((entry) => (
-                <SortableRow
-                  key={entry.id}
-                  entry={entry}
-                  categoryLabel={resolveCategoryLabel(
-                    entry.category_code,
-                    filterCategoryOptions,
-                  )}
-                  manualMode={sortMode === "manual"}
-                  filterActive={listFilterActive}
-                  cardLabel={getCardLabel(cards, entry.card_id)}
-                  installmentMonths={entry.installment_months ?? null}
-                  onEdit={() => {
-                    setDeleteError(null);
-                    setEditEntry(entry);
-                  }}
-                  onDelete={() => {
-                    setDeleteError(null);
-                    setDeleteSuccessMsg(null);
-                    setDeleteTarget(entry);
-                  }}
-                  deleteConfirmOpen={deleteTarget?.id === entry.id}
-                  onMoveUp={() => moveRow(entry.id, -1)}
-                  onMoveDown={() => moveRow(entry.id, 1)}
-                  disableUp={sorted.findIndex((e) => e.id === entry.id) === 0}
-                  disableDown={
-                    sorted.findIndex((e) => e.id === entry.id) ===
-                    sorted.length - 1
-                  }
-                />
-              ))}
-            </ul>
-          </SortableContext>
-        </DndContext>
-              ) : null}
+              {rows && canReorder ? (
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                  <SortableContext items={displayList.map((entry) => entry.id)} strategy={verticalListSortingStrategy}>
+                    {rows}
+                  </SortableContext>
+                </DndContext>
+              ) : rows}
             </div>
 
             {showExpandToggle ? (
               <button
                 type="button"
-                onClick={toggleListExpanded}
-                aria-expanded={listExpanded}
+                onClick={isQuery ? () => setQueryLimit((n) => n + QUERY_PAGE_SIZE) : toggleListExpanded}
+                aria-expanded={isQuery ? undefined : listExpanded}
                 aria-controls={EXPENSE_LIST_ID}
                 className="mt-2 min-h-11 w-full rounded-[10px] border border-brand-border bg-brand-surface py-2 text-base font-semibold text-brand-green"
               >
-                {listExpanded
+                {isQuery
+                  ? `다음 ${Math.min(QUERY_PAGE_SIZE, filtered.length - queryLimit)}건 더 보기`
+                  : listExpanded
                   ? "접기 · 3건만 보기"
                   : `전체 내역 보기 · ${filtered.length}건`}
               </button>
@@ -1169,17 +1138,19 @@ export function ExpenseUsageSection({
         onUpdated={() => void loadCategories()}
       />
 
-      <BackfillCategoriesSheet
-        open={backfillOpen}
-        onClose={() => setBackfillOpen(false)}
-        range={dateRange}
-        cardFilter={cardFilter}
-        cards={cards}
-        onDone={(msg) => {
-          setBackfillMsg(msg);
-          void reload();
-        }}
-      />
+      {dateRange ? (
+        <BackfillCategoriesSheet
+          open={backfillOpen}
+          onClose={() => setBackfillOpen(false)}
+          range={dateRange}
+          cardFilter={cardFilter}
+          cards={cards}
+          onDone={(msg) => {
+            setBackfillMsg(msg);
+            reload();
+          }}
+        />
+      ) : null}
 
       <ExpenseEditSheet
         entry={editEntry}
@@ -1194,10 +1165,9 @@ export function ExpenseUsageSection({
           if (nextVm && prevVm && !isSameMonth(prevVm, nextVm)) {
             onMonthMovedNotice(nextVm);
             goToMonth(nextVm);
-          } else {
-            void reload();
           }
-          void triggerAlertEvaluate(expense.date);
+          reload();
+          onAlertsRefresh?.();
         }}
       />
     </div>

@@ -30,7 +30,7 @@ export function CardPeriodTotals({ range, entries, cards }: Props) {
       </p>
       <ul className="mt-2 space-y-1.5 text-sm text-brand-ink">
         <li className="flex justify-between gap-2">
-          <span>전체 카드</span>
+          <span>합계</span>
           <span className="font-mono tabular-nums">
             {formatWon(allTotal)} · {entries.length}건
           </span>

@@ -68,29 +68,22 @@ export default function Home() {
   const prevMessageCount = useRef(0);
 
   const refreshAlertsState = useCallback(async () => {
-    try {
-      const res = await fetch("/api/spending-alerts/notifications?unread=1");
-      const data = (await res.json()) as { unreadCount?: number };
-      if (res.ok && typeof data.unreadCount === "number") {
-        setUnreadAlerts(data.unreadCount);
-      }
-    } catch {
-      /* 마이그레이션 미적용 시 무시 */
-    }
-    try {
-      const res = await fetch("/api/spending-alerts/settings");
-      const data = (await res.json()) as {
-        settings?: { saved_at: string | null };
-        alertEvaluationBlocked?: boolean;
-      };
-      if (res.ok && data.settings?.saved_at) {
-        setAlertEvaluationBlocked(Boolean(data.alertEvaluationBlocked));
-      } else {
-        setAlertEvaluationBlocked(false);
-      }
-    } catch {
-      setAlertEvaluationBlocked(false);
-    }
+    await Promise.allSettled([
+      fetch("/api/spending-alerts/notifications?unread=1").then(async (res) => {
+        const data = (await res.json()) as { unreadCount?: number };
+        if (res.ok && typeof data.unreadCount === "number") {
+          setUnreadAlerts(data.unreadCount);
+        }
+      }),
+      fetch("/api/spending-alerts/settings").then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          settings?: { saved_at: string | null };
+          alertEvaluationBlocked?: boolean;
+        };
+        setAlertEvaluationBlocked(Boolean(data.settings?.saved_at && data.alertEvaluationBlocked));
+      }),
+    ]);
   }, []);
 
   useEffect(() => {
@@ -102,7 +95,12 @@ export default function Home() {
     setCardsForAlerts(handle.getCards());
   }, []);
 
-  const showChatPanel = messages.length > 0 || sending;
+  function selectTab(tab: MobileNavTab) {
+    setMobileTab(tab);
+    window.scrollTo(0, 0);
+  }
+
+  const showChatPanel = mobileTab === "home" && (messages.length > 0 || sending);
 
   useEffect(() => {
     const el = chatScrollRef.current;
@@ -188,8 +186,8 @@ export default function Home() {
           if (savedVm) {
             setSavedOtherMonth(savedVm);
           }
-          await usageRef.current?.reload();
-          await refreshAlertsState();
+          usageRef.current?.reload();
+          void refreshAlertsState();
           const hint = usageRef.current?.getFilterMismatchHint(cardId);
           if (hint) {
             setMessages((prev) => [
@@ -219,7 +217,7 @@ export default function Home() {
     }
   }
 
-  async function handleCardSmsSaved(
+  function handleCardSmsSaved(
     date: string,
     savedCardId?: string | null,
   ) {
@@ -230,8 +228,8 @@ export default function Home() {
     if (savedCardId) {
       usageRef.current?.persistSaveCardId(savedCardId);
     }
-    await usageRef.current?.reload();
-    await refreshAlertsState();
+    usageRef.current?.reload();
+    void refreshAlertsState();
     const hint = usageRef.current?.getFilterMismatchHint(savedCardId);
     setMessages((prev) => [
       ...prev,
@@ -293,7 +291,8 @@ export default function Home() {
             <button
               key={id}
               type="button"
-              onClick={() => setMobileTab(id)}
+              onClick={() => selectTab(id)}
+              aria-current={mobileTab === id ? "page" : undefined}
               className={`min-h-11 rounded-[10px] px-4 text-sm font-semibold ${
                 mobileTab === id
                   ? "bg-brand-green text-white"
@@ -336,9 +335,8 @@ export default function Home() {
             onMonthMovedNotice={setMonthMovedNotice}
             onReady={handleUsageReady}
             mobileTab={mobileTab}
-            onOpenQueryTab={() => setMobileTab("query")}
-            onAlertsRefresh={() => void refreshAlertsState()}
-            onAlertEvaluationBlocked={setAlertEvaluationBlocked}
+            onOpenQueryTab={() => selectTab("query")}
+            onAlertsRefresh={refreshAlertsState}
             onOpenAlertSettings={() => setAlertSettingsOpen(true)}
             onOpenInbox={() => setInboxOpen(true)}
             onLogout={() => void handleLogout()}
@@ -414,14 +412,14 @@ export default function Home() {
         ) : null}
       </div>
 
-      <MobileBottomNav active={mobileTab} onChange={setMobileTab} />
+      <MobileBottomNav active={mobileTab} onChange={selectTab} />
 
       <CardSmsSheet
         open={cardSmsOpen}
         onClose={() => setCardSmsOpen(false)}
         getSortMode={() => usageRef.current?.getSortMode() ?? "date"}
         onSaved={(expense, date) => {
-          void handleCardSmsSaved(date, expense.card_id);
+          handleCardSmsSaved(date, expense.card_id);
         }}
       />
 

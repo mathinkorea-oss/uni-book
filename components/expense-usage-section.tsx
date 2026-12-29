@@ -682,7 +682,6 @@ export function ExpenseUsageSection({
     categoryFilter !== "all" || cardFilter !== "all";
 
   const monthTotal = useMemo(() => cardFiltered.reduce((s, e) => s + e.amount, 0), [cardFiltered]);
-  const filteredTotal = useMemo(() => filtered.reduce((s, e) => s + e.amount, 0), [filtered]);
 
   const weekdaySource = categoryFilter === "all" ? cardFiltered : filtered;
   const weekdaySums = useMemo(
@@ -930,8 +929,20 @@ export function ExpenseUsageSection({
   const selectedCard = cards.find((card) => card.code === cardFilter);
   const earlyCardRows = cardFilter === "all" ? earlyRows :
     selectedCard && earlyRows ? earlyRows.filter((row) => row.card_id === selectedCard.id) : null;
-  const hasEarlyTotal = earlyCardRows !== null && (!isQuery || categoryFilter === "all");
   const totalRows = detailsReady ? entries : earlyRows;
+
+  let summaryRows: AmountRow[] | null = totalRows;
+  if (isQuery) {
+    summaryRows = detailsReady ? filtered : earlyCardRows;
+    if (!detailsReady && categoryFilter !== "all") summaryRows = null;
+  }
+
+  function openCardTotal(card: CardFilter) {
+    setCardFilter(card);
+    setCategoryFilter("all");
+    resetListLimit();
+    openQueryField("card");
+  }
 
   const canReorder = sortMode === "manual" && !listFilterActive;
   const Row = canReorder ? SortableRow : ExpenseListRow;
@@ -972,19 +983,19 @@ export function ExpenseUsageSection({
       <div className="mx-auto w-full min-w-0 max-w-xl">
         {isQuery ? <h2 className="mb-3 text-lg font-bold text-brand-ink">조회</h2> : null}
 
-        {mobileTab !== "all" && loadingList && !hasEarlyTotal ? (
+        {mobileTab !== "all" && loadingList && !summaryRows ? (
           <p className="mb-3 text-base text-brand-muted" role="status">사용내역을 불러오는 중…</p>
         ) : null}
 
-        {mobileTab !== "all" && dateRange && (detailsReady || hasEarlyTotal) ? (
+        {mobileTab !== "all" && dateRange && summaryRows ? (
           <ExpenseSummaryCard
-            title={`${periodPreset === "this_month" ? "이번 달" : "선택 기간"} ${cardFilterLabel} ${isQuery && categoryFilter !== "all" ? categoryFilterLabel + " 사용금액" : "총 사용금액"}`}
+            title={`${periodPreset === "this_month" ? "이번 달" : "선택 기간"} ${isQuery ? cardFilterLabel : "전체 카드"} ${isQuery && categoryFilter !== "all" ? categoryFilterLabel + " 사용금액" : "총 사용금액"}`}
             range={dateRange}
-            amount={hasEarlyTotal ? earlyCardRows.reduce((sum, row) => sum + row.amount, 0) : isQuery ? filteredTotal : monthTotal}
-            count={hasEarlyTotal ? earlyCardRows.length : isQuery ? filtered.length : cardFiltered.length}
-            detail={!detailsReady || categoryFilter === "all" ? undefined : isQuery
-              ? `${cardFilterLabel} 전체 분류 합계 ${formatWon(monthTotal)}`
-              : `${categoryFilterLabel} 합계 ${formatWon(filteredTotal)} · ${filtered.length}건`}
+            onOpen={mobileTab === "home" ? () => openCardTotal("all") : undefined}
+            amount={summaryRows.reduce((sum, row) => sum + row.amount, 0)}
+            count={summaryRows.length}
+            detail={isQuery && detailsReady && categoryFilter !== "all"
+              ? `${cardFilterLabel} 전체 분류 합계 ${formatWon(monthTotal)}` : undefined}
           />
         ) : null}
 
@@ -994,12 +1005,7 @@ export function ExpenseUsageSection({
               <CardPeriodTotals
                 entries={totalRows}
                 cards={cards}
-                onSelect={(card) => {
-                  setCardFilter(card);
-                  setCategoryFilter("all");
-                  resetListLimit();
-                  openQueryField("card");
-                }}
+                onSelect={openCardTotal}
               />
             ) : null}
             <QueryFilterButtons values={filterLabels} onSelect={openQueryField} />

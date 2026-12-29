@@ -34,15 +34,12 @@ export function CardPeriodTotals({ entries, cards, onSelect }: Props) {
   }));
 
   if (onSelect) {
-    const choices = [
-      { code: "all" as const, label: "전체 카드", amount: total },
-      ...totals,
-    ];
+    if (!totals.length) return null;
     return (
       <section aria-label="카드별 총 사용금액" className="mb-3">
         <h3 className="mb-1.5 text-sm font-semibold text-brand-ink">카드별 총 사용금액 <span className="font-normal text-brand-muted">· 전체 분류</span></h3>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(7rem,100%),1fr))] gap-2">
-          {choices.map(({ code, label, amount }) => (
+        <div className="grid grid-cols-2 gap-2">
+          {totals.map(({ code, label, amount }) => (
             <button
               key={code}
               type="button"

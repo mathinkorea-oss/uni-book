@@ -6,7 +6,7 @@ import type { CardFilter, UserCardRow } from "@/lib/cards";
 import type { ExpenseRow } from "@/lib/supabase/client";
 
 type Props = {
-  entries: ExpenseRow[];
+  entries: Pick<ExpenseRow, "amount" | "card_id">[];
   cards: UserCardRow[];
   onSelect?: (card: CardFilter) => void;
 };

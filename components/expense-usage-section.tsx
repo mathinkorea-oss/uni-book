@@ -18,7 +18,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeleteExpenseDialog } from "@/components/delete-expense-dialog";
 import { ExpandToggleButton } from "@/components/expand-toggle-button";
 import { BackfillCategoriesSheet } from "@/components/backfill-categories-sheet";
@@ -80,6 +80,20 @@ const MOBILE_COLLAPSED = 3;
 const QUERY_PAGE_SIZE = 20;
 const FETCH_PAGE_SIZE = 1000;
 const EXPENSE_LIST_ID = "expense-usage-list";
+
+type AmountRow = Pick<ExpenseRow, "amount" | "card_id">;
+
+async function readExpensePages<T>(
+  query: (offset: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+) {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += FETCH_PAGE_SIZE) {
+    const { data, error } = await query(offset);
+    if (error) throw new Error(error.message);
+    if (data) rows.push(...data);
+    if (!data || data.length < FETCH_PAGE_SIZE) return rows;
+  }
+}
 
 export type UsageSectionHandle = {
   resetHome: () => void;
@@ -316,6 +330,7 @@ export function ExpenseUsageSection({
   const [viewMonth, setViewMonth] = useState<ViewMonth | null>(null);
   const [entries, setEntries] = useState<ExpenseRow[]>([]);
   const [revision, setRevision] = useState(0);
+  const [amountSnapshot, setAmountSnapshot] = useState<{ key: string; rows: AmountRow[] } | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [queryView, setQueryView] = useState<"list" | "stats">("list");
   const [queryField, setQueryField] = useState<QueryField>("period");
@@ -537,28 +552,37 @@ export function ExpenseUsageSection({
   const requestKey = `${start}/${end}/${revision}`;
   const loadingList = Boolean(dateRange) && loadedKey !== requestKey;
 
+  const startsOnHome = useEffectEvent(() => mobileTab === "home");
+
   useEffect(() => {
     if (!start || !end) return;
     const controller = new AbortController();
     const { signal } = controller;
+    const prioritizeTotals = startsOnHome();
     async function fetchEntries(fromDate: string, toDate: string) {
-      const rows: ExpenseRow[] = [];
-      try {
-        for (let offset = 0; ; offset += FETCH_PAGE_SIZE) {
-          const { data, error } = await supabase
-            .from("expenses")
-            .select(EXPENSE_SELECT)
-            .gte("date", fromDate)
-            .lte("date", toDate)
-            .order("id")
-            .range(offset, offset + FETCH_PAGE_SIZE - 1)
-            .abortSignal(signal);
-          if (signal.aborted) return;
-          if (error) throw new Error(error.message);
-          rows.push(...(data ?? []));
-          if (!data || data.length < FETCH_PAGE_SIZE) break;
+      setAmountSnapshot(null);
+      if (prioritizeTotals) {
+        try {
+          const rows = await readExpensePages<AmountRow>((offset) =>
+            supabase.from("expenses").select("card_id, amount")
+              .gte("date", fromDate).lte("date", toDate).order("id")
+              .range(offset, offset + FETCH_PAGE_SIZE - 1).abortSignal(signal),
+          );
+          if (!signal.aborted) setAmountSnapshot({ key: requestKey, rows });
+        } catch {
+          // The full list below can still supply the totals.
         }
+        if (signal.aborted) return;
+      }
+      try {
+        const rows = await readExpensePages<ExpenseRow>((offset) =>
+          supabase.from("expenses").select(EXPENSE_SELECT)
+            .gte("date", fromDate).lte("date", toDate).order("id")
+            .range(offset, offset + FETCH_PAGE_SIZE - 1).abortSignal(signal),
+        );
+        if (signal.aborted) return;
         setEntries(rows);
+        setAmountSnapshot(null);
         setListError(null);
       } catch (error) {
         if (signal.aborted) return;
@@ -901,6 +925,14 @@ export function ExpenseUsageSection({
     listFilterActive,
   };
 
+  const detailsReady = !loadingList && !listError;
+  const earlyRows = !detailsReady && amountSnapshot?.key === requestKey ? amountSnapshot.rows : null;
+  const selectedCard = cards.find((card) => card.code === cardFilter);
+  const earlyCardRows = cardFilter === "all" ? earlyRows :
+    selectedCard && earlyRows ? earlyRows.filter((row) => row.card_id === selectedCard.id) : null;
+  const hasEarlyTotal = earlyCardRows !== null && (!isQuery || categoryFilter === "all");
+  const totalRows = detailsReady ? entries : earlyRows;
+
   const canReorder = sortMode === "manual" && !listFilterActive;
   const Row = canReorder ? SortableRow : ExpenseListRow;
   const rows = dateRange && (isQueryList || mobileTab === "home") && listVisible &&
@@ -940,17 +972,17 @@ export function ExpenseUsageSection({
       <div className="mx-auto w-full min-w-0 max-w-xl">
         {isQuery ? <h2 className="mb-3 text-lg font-bold text-brand-ink">조회</h2> : null}
 
-        {mobileTab !== "all" && loadingList ? (
+        {mobileTab !== "all" && loadingList && !hasEarlyTotal ? (
           <p className="mb-3 text-base text-brand-muted" role="status">사용내역을 불러오는 중…</p>
         ) : null}
 
-        {mobileTab !== "all" && dateRange && !loadingList && !listError ? (
+        {mobileTab !== "all" && dateRange && (detailsReady || hasEarlyTotal) ? (
           <ExpenseSummaryCard
             title={`${periodPreset === "this_month" ? "이번 달" : "선택 기간"} ${cardFilterLabel} ${isQuery && categoryFilter !== "all" ? categoryFilterLabel + " 사용금액" : "총 사용금액"}`}
             range={dateRange}
-            amount={isQuery ? filteredTotal : monthTotal}
-            count={isQuery ? filtered.length : cardFiltered.length}
-            detail={categoryFilter === "all" ? undefined : isQuery
+            amount={hasEarlyTotal ? earlyCardRows.reduce((sum, row) => sum + row.amount, 0) : isQuery ? filteredTotal : monthTotal}
+            count={hasEarlyTotal ? earlyCardRows.length : isQuery ? filtered.length : cardFiltered.length}
+            detail={!detailsReady || categoryFilter === "all" ? undefined : isQuery
               ? `${cardFilterLabel} 전체 분류 합계 ${formatWon(monthTotal)}`
               : `${categoryFilterLabel} 합계 ${formatWon(filteredTotal)} · ${filtered.length}건`}
           />
@@ -958,9 +990,9 @@ export function ExpenseUsageSection({
 
         {mobileTab === "home" ? (
           <>
-            {dateRange && !loadingList && !listError ? (
+            {dateRange && totalRows ? (
               <CardPeriodTotals
-                entries={entries}
+                entries={totalRows}
                 cards={cards}
                 onSelect={(card) => {
                   setCardFilter(card);

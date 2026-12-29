@@ -1008,7 +1008,6 @@ export function ExpenseUsageSection({
                 onSelect={openCardTotal}
               />
             ) : null}
-            <QueryFilterButtons values={filterLabels} onSelect={openQueryField} />
 
             {recordInput?.({
               cards,

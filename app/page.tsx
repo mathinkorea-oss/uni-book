@@ -51,6 +51,8 @@ export default function Home() {
   const [monthMovedNotice, setMonthMovedNotice] = useState<ViewMonth | null>(
     null,
   );
+  const [manualOpen, setManualOpen] = useState(false);
+  const [smsNotice, setSmsNotice] = useState("");
   const [cardSmsOpen, setCardSmsOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileNavTab>("home");
   const [unreadAlerts, setUnreadAlerts] = useState(0);
@@ -100,7 +102,16 @@ export default function Home() {
     window.scrollTo(0, 0);
   }
 
-  const showChatPanel = mobileTab === "home" && (messages.length > 0 || sending);
+  function openFullHome() {
+    usageRef.current?.resetHome();
+    setManualOpen(false);
+    setMonthMovedNotice(null);
+    setSavedOtherMonth(null);
+    setSmsNotice("");
+    selectTab("home");
+  }
+
+  const showChatPanel = mobileTab === "home" && manualOpen && (messages.length > 0 || sending);
 
   useEffect(() => {
     const el = chatScrollRef.current;
@@ -231,16 +242,13 @@ export default function Home() {
     usageRef.current?.reload();
     void refreshAlertsState();
     const hint = usageRef.current?.getFilterMismatchHint(savedCardId);
+    const notice = hint
+      ? `카드 승인 문자를 지출로 저장했습니다. ${hint}`
+      : "카드 승인 문자를 지출로 저장했습니다.";
+    setSmsNotice(notice);
     setMessages((prev) => [
       ...prev,
-      {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: hint
-          ? `카드 승인 문자를 지출로 저장했습니다. ${hint}`
-          : "카드 승인 문자를 지출로 저장했습니다.",
-        savedSuccess: true,
-      },
+      { id: crypto.randomUUID(), role: "assistant", content: notice, savedSuccess: true },
     ]);
   }
 
@@ -248,12 +256,16 @@ export default function Home() {
     <div className="flex min-h-[100dvh] min-w-0 flex-col bg-brand-page-bg">
       <header className="shrink-0 border-b border-brand-border bg-brand-surface px-4 py-2.5">
         <div className="mx-auto flex max-w-6xl min-w-0 items-center gap-2">
-          <span
-            className="h-3 w-3 shrink-0 rounded-[3px] bg-brand-green"
-            aria-hidden
-          />
-          <h1 className="min-w-0 flex-1 whitespace-nowrap text-[1.125rem] font-bold leading-none tracking-tight text-brand-ink min-[360px]:text-[1.25rem] sm:text-[1.375rem]">
-            유니더노트
+          <h1 className="min-w-0 flex-1 text-[1.125rem] font-bold leading-none tracking-tight min-[360px]:text-[1.25rem] sm:text-[1.375rem]">
+            <button
+              type="button"
+              onClick={openFullHome}
+              aria-label="유니더노트 전체 홈"
+              className="inline-flex min-h-11 items-center gap-2 rounded-md hover:text-brand-green"
+            >
+              <span className="h-3 w-3 rounded-[3px] bg-brand-green" aria-hidden />
+              유니더노트
+            </button>
           </h1>
           <button
             type="button"
@@ -284,7 +296,6 @@ export default function Home() {
             [
               ["home", "홈"],
               ["query", "조회"],
-              ["stats", "통계"],
               ["all", "전체"],
             ] as const
           ).map(([id, label]) => (
@@ -346,7 +357,13 @@ export default function Home() {
                 sending={sending}
                 onInputChange={setInput}
                 onSubmit={handleSend}
-                onOpenCardSms={() => setCardSmsOpen(true)}
+                manualOpen={manualOpen}
+                onToggleManual={() => setManualOpen((open) => !open)}
+                smsNotice={smsNotice}
+                onOpenCardSms={() => {
+                  setSmsNotice("");
+                  setCardSmsOpen(true);
+                }}
                 inputRef={inputRef}
                 cards={cards}
                 saveCardId={saveCardId}

@@ -25,6 +25,7 @@ import { BackfillCategoriesSheet } from "@/components/backfill-categories-sheet"
 import { CategoryManageSheet } from "@/components/category-manage-sheet";
 import { ExpenseEditSheet } from "@/components/expense-edit-sheet";
 import { AllMenuPanel } from "@/components/all-menu-panel";
+import { CardPeriodTotals } from "@/components/card-period-totals";
 import { ExpenseSummaryCard } from "@/components/expense-summary-card";
 import { QueryFilterButtons, QuerySettingsForm, type QueryField } from "@/components/query-settings-form";
 import { StatsTabPanel } from "@/components/stats-tab-panel";
@@ -81,6 +82,7 @@ const FETCH_PAGE_SIZE = 1000;
 const EXPENSE_LIST_ID = "expense-usage-list";
 
 export type UsageSectionHandle = {
+  resetHome: () => void;
   reload: () => void;
   getSortMode: () => SortMode;
   getCardFilter: () => CardFilter;
@@ -315,6 +317,7 @@ export function ExpenseUsageSection({
   const [entries, setEntries] = useState<ExpenseRow[]>([]);
   const [revision, setRevision] = useState(0);
   const [loadedKey, setLoadedKey] = useState("");
+  const [queryView, setQueryView] = useState<"list" | "stats">("list");
   const [queryField, setQueryField] = useState<QueryField>("period");
   const [queryLimit, setQueryLimit] = useState(QUERY_PAGE_SIZE);
   const [listError, setListError] = useState<string | null>(null);
@@ -339,11 +342,12 @@ export function ExpenseUsageSection({
   const [reorderError, setReorderError] = useState<string | null>(null);
   const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [categoryExpanded, setCategoryExpanded] = useState(false);
   const [weekdayExpanded, setWeekdayExpanded] = useState(false);
   const [usageListVisible, setUsageListVisible] = useState(true);
   const [statsAiInput, setStatsAiInput] = useState("");
   const [statsAiMessages, setStatsAiMessages] = useState<
-    { id: string; role: "user" | "assistant"; content: string }[]
+    { id: string; role: "user" | "assistant"; content: string; scope: string }[]
   >([]);
   const [statsAiSending, setStatsAiSending] = useState(false);
   const listTopRef = useRef<HTMLDivElement>(null);
@@ -379,28 +383,23 @@ export function ExpenseUsageSection({
   const dateRange = periodResolved.range;
   const periodError = periodResolved.error;
 
+  const statsScope = JSON.stringify([dateRange?.start, dateRange?.end, cardFilter, categoryFilter]);
+  const scopedMessages = useMemo(
+    () => statsAiMessages.filter((message) => message.scope === statsScope),
+    [statsAiMessages, statsScope],
+  );
+
   const handleStatsAiAsk = useCallback(async () => {
     const text = statsAiInput.trim();
-    if (!text || statsAiSending) return;
-    if (!dateRange?.start || !dateRange?.end) {
-      setStatsAiMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: "조회 기간이 없습니다. 조회 탭에서 기간을 설정해 주세요.",
-        },
-      ]);
-      return;
-    }
-
+    if (!text || statsAiSending || !dateRange) return;
     const userMsg = {
       id: crypto.randomUUID(),
       role: "user" as const,
+      scope: statsScope,
       content: text,
     };
-    const nextMessages = [...statsAiMessages, userMsg];
-    setStatsAiMessages(nextMessages);
+    const nextMessages = [...scopedMessages, userMsg];
+    setStatsAiMessages((prev) => [...prev, userMsg]);
     setStatsAiSending(true);
 
     const statsCardId =
@@ -413,6 +412,7 @@ export function ExpenseUsageSection({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          mode: "stats",
           messages: nextMessages.map((m) => ({
             role: m.role,
             content: m.content,
@@ -427,34 +427,21 @@ export function ExpenseUsageSection({
         }),
       });
       const data = (await res.json()) as { reply?: string; error?: string };
-      if (!res.ok) {
-        setStatsAiMessages((prev) => [
-          ...prev,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content:
-              data.error ??
-              "답변을 받지 못했습니다. 잠시 후 다시 질문해 주세요.",
-          },
-        ]);
-      } else {
-        setStatsAiInput("");
-        setStatsAiMessages((prev) => [
-          ...prev,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content: data.reply ?? "답변을 만들지 못했습니다.",
-          },
-        ]);
-      }
+      const reply = res.ok
+        ? data.reply ?? "답변을 만들지 못했습니다."
+        : data.error ?? "답변을 받지 못했습니다. 잠시 후 다시 질문해 주세요.";
+      if (res.ok) setStatsAiInput("");
+      setStatsAiMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), role: "assistant", content: reply, scope: statsScope },
+      ]);
     } catch {
       setStatsAiMessages((prev) => [
         ...prev,
         {
           id: crypto.randomUUID(),
           role: "assistant",
+          scope: statsScope,
           content: "연결에 실패했습니다. 다시 질문해 주세요.",
         },
       ]);
@@ -464,7 +451,8 @@ export function ExpenseUsageSection({
   }, [
     statsAiInput,
     statsAiSending,
-    statsAiMessages,
+    scopedMessages,
+    statsScope,
     dateRange,
     cardFilter,
     cards,
@@ -487,6 +475,7 @@ export function ExpenseUsageSection({
       const id = data.user?.id ?? null;
       setUserId(id);
       if (id) {
+        setCategoryExpanded(readUiPref(id, UI_PREF_KEYS.categoryExpanded, false));
         setWeekdayExpanded(
           readUiPref(id, UI_PREF_KEYS.weekdayExpanded, false),
         );
@@ -594,8 +583,23 @@ export function ExpenseUsageSection({
     }
   }, [dateRange, sortMode]);
 
+  const resetHome = useCallback(() => {
+    setViewMonth(kstViewMonth());
+    setPeriodPreset("this_month");
+    setCustomStart(kstTodayYmd());
+    setCustomEnd(kstTodayYmd());
+    setCardFilter("all");
+    setCategoryFilter("all");
+    setSortMode("date");
+    setQueryField("period");
+    setQueryView("list");
+    setQueryLimit(QUERY_PAGE_SIZE);
+    setListExpanded(false);
+  }, []);
+
   useEffect(() => {
     onReady({
+      resetHome,
       reload,
       getSortMode: () => sortMode,
       getCardFilter: () => cardFilter,
@@ -611,6 +615,7 @@ export function ExpenseUsageSection({
     });
   }, [
     onReady,
+    resetHome,
     reload,
     sortMode,
     cardFilter,
@@ -662,7 +667,8 @@ export function ExpenseUsageSection({
   );
 
   const isQuery = mobileTab === "query";
-  const listVisible = isQuery || usageListVisible;
+  const isQueryList = isQuery && queryView === "list";
+  const listVisible = isQueryList || usageListVisible;
   const limit = isQuery ? queryLimit : MOBILE_COLLAPSED;
   const displayList = useMemo(() => {
     if (sortMode === "manual" || (!isQuery && listExpanded)) return filtered;
@@ -844,6 +850,7 @@ export function ExpenseUsageSection({
 
   function openQueryField(field: QueryField) {
     setQueryField(field);
+    setQueryView("list");
     onOpenQueryTab();
   }
 
@@ -854,6 +861,7 @@ export function ExpenseUsageSection({
 
   const queryFormHandlers = {
     field: queryField,
+    showSort: isQueryList,
     periodPreset,
     viewMonth,
     dateRange,
@@ -895,7 +903,7 @@ export function ExpenseUsageSection({
 
   const canReorder = sortMode === "manual" && !listFilterActive;
   const Row = canReorder ? SortableRow : ExpenseListRow;
-  const rows = dateRange && (isQuery || mobileTab === "home") && listVisible &&
+  const rows = dateRange && (isQueryList || mobileTab === "home") && listVisible &&
     !loadingList && !listError && filtered.length > 0 ? (
     <ul className="flex flex-col gap-1.5">
       {displayList.map((entry, index) => (
@@ -930,26 +938,38 @@ export function ExpenseUsageSection({
   return (
     <div className="bg-brand-saved-bg px-4 py-4 pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] sm:px-5 lg:px-6 lg:pb-5">
       <div className="mx-auto w-full min-w-0 max-w-xl">
+        {isQuery ? <h2 className="mb-3 text-lg font-bold text-brand-ink">조회</h2> : null}
+
+        {mobileTab !== "all" && loadingList ? (
+          <p className="mb-3 text-base text-brand-muted" role="status">사용내역을 불러오는 중…</p>
+        ) : null}
+
+        {mobileTab !== "all" && dateRange && !loadingList && !listError ? (
+          <ExpenseSummaryCard
+            title={`${periodPreset === "this_month" ? "이번 달" : "선택 기간"} ${cardFilterLabel} ${isQuery && categoryFilter !== "all" ? categoryFilterLabel + " 사용금액" : "총 사용금액"}`}
+            range={dateRange}
+            amount={isQuery ? filteredTotal : monthTotal}
+            count={isQuery ? filtered.length : cardFiltered.length}
+            detail={categoryFilter === "all" ? undefined : isQuery
+              ? `${cardFilterLabel} 전체 분류 합계 ${formatWon(monthTotal)}`
+              : `${categoryFilterLabel} 합계 ${formatWon(filteredTotal)} · ${filtered.length}건`}
+          />
+        ) : null}
+
         {mobileTab === "home" ? (
           <>
-            {loadingList ? (
-              <p className="mb-3 text-base text-brand-muted" role="status">
-                사용내역을 불러오는 중…
-              </p>
-            ) : null}
-
             {dateRange && !loadingList && !listError ? (
-              <ExpenseSummaryCard
-                periodPreset={periodPreset}
-                range={dateRange}
-                monthTotal={monthTotal}
-                entryCount={cardFiltered.length}
-                categoryFilter={categoryFilter}
-                filteredTotal={filteredTotal}
-                filteredCount={filtered.length}
+              <CardPeriodTotals
+                entries={entries}
+                cards={cards}
+                onSelect={(card) => {
+                  setCardFilter(card);
+                  setCategoryFilter("all");
+                  resetListLimit();
+                  openQueryField("card");
+                }}
               />
             ) : null}
-
             <QueryFilterButtons values={filterLabels} onSelect={openQueryField} />
 
             {recordInput?.({
@@ -973,39 +993,49 @@ export function ExpenseUsageSection({
           </>
         ) : null}
 
-        {mobileTab === "query" ? (
+        {isQuery ? (
           <>
-            <h2 className="mb-3 text-lg font-bold text-brand-ink">조회</h2>
             <QueryFilterButtons values={filterLabels} active={queryField} onSelect={setQueryField} />
             <QuerySettingsForm {...queryFormHandlers} />
+            <div className="my-3 flex gap-1 rounded-[10px] border border-brand-border bg-brand-surface p-1" role="group" aria-label="조회 화면 선택">
+              {([["list", "사용내역"], ["stats", "통계"]] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={queryView === value}
+                  onClick={() => setQueryView(value)}
+                  className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${queryView === value ? "bg-brand-green text-white" : "text-brand-muted"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </>
         ) : null}
 
-        {mobileTab === "stats" && dateRange && !loadingList && !listError ? (
+        {isQuery && queryView === "stats" && dateRange && !loadingList && !listError ? (
           <StatsTabPanel
-            querySummary={Object.values(filterLabels).join(" · ")}
             range={dateRange}
             entries={filtered}
             cards={cardFilter === "all" ? cards : cards.filter((card) => card.code === cardFilter)}
             categoryFilter={categoryFilter}
             cardFilterLabel={cardFilterLabel}
             categoryFilterLabel={categoryFilterLabel}
-            filteredTotal={filteredTotal}
-            cardTotal={monthTotal}
+            categoryExpanded={categoryExpanded}
+            onCategoryExpandedChange={(expanded) => {
+              setCategoryExpanded(expanded);
+              writeUiPref(userId, UI_PREF_KEYS.categoryExpanded, expanded);
+            }}
             weekdaySums={weekdaySums}
             weekdayExpanded={weekdayExpanded}
             onWeekdayExpandedChange={setWeekdayExpandedPersist}
             filterCategoryOptions={filterCategoryOptions}
-            statsAiMessages={statsAiMessages}
+            statsAiMessages={scopedMessages}
             statsAiInput={statsAiInput}
             statsAiSending={statsAiSending}
             onStatsAiInputChange={setStatsAiInput}
             onStatsAiAsk={() => void handleStatsAiAsk()}
           />
-        ) : null}
-
-        {mobileTab === "stats" && loadingList ? (
-          <p className="text-brand-muted" role="status">통계를 불러오는 중…</p>
         ) : null}
 
         {mobileTab === "all" ? (
@@ -1057,7 +1087,7 @@ export function ExpenseUsageSection({
           </p>
         ) : null}
 
-        {dateRange && (mobileTab === "home" || isQuery) ? (
+        {dateRange && (mobileTab === "home" || isQueryList) ? (
           <>
             <div className="mb-1 flex min-w-0 items-center justify-between gap-2">
               <div className="min-w-0">
@@ -1065,9 +1095,7 @@ export function ExpenseUsageSection({
                   {isQuery ? "조회 결과" : "최근 사용내역"}
                 </h3>
                 <p className="text-sm text-brand-muted" role="status">
-                  {loadingList ? "조회 중…" : listError ? "" : isQuery
-                    ? `${filtered.length}건 · 합계 ${formatWon(filteredTotal)}`
-                    : `${filtered.length}건`}
+                  {loadingList ? "조회 중…" : listError ? "" : `${filtered.length.toLocaleString("ko-KR")}건`}
                 </p>
               </div>
               {!isQuery && sortMode !== "manual" ? (

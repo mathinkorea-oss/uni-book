@@ -87,21 +87,21 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
 
   useEffect(() => {
     if (!open) return;
-    void fetch("/api/cards")
+    const controller = new AbortController();
+    void fetch("/api/cards", { signal: controller.signal })
       .then((r) => r.json())
       .then((data: { cards?: UserCardRow[] }) => {
-        const list = data.cards ?? [];
-        setCards(list);
-        setSelectedCardId("");
+        if (data.cards) setCards(data.cards);
       })
       .catch(() => {});
-    void fetch("/api/user-categories")
+    void fetch("/api/user-categories", { signal: controller.signal })
       .then((r) => r.json())
       .then((data: { categories?: UserCategoryRow[] }) => {
         setUserCategories(data.categories ?? []);
       })
       .catch(() => {});
     setStep("paste");
+    setSelectedCardId("");
     setRawText("");
     setAnalysis(null);
     setNotice(null);
@@ -111,6 +111,7 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
     setReRegisterPrompt(false);
     setError(null);
     setYear(koreaYearNow());
+    return () => controller.abort();
   }, [open]);
 
   const dateLabel = useMemo(() => {

@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-export type MobileNavTab = "home" | "query" | "stats" | "all";
+export type MobileNavTab = "home" | "query" | "all";
 
 const TABS: {
   id: MobileNavTab;
@@ -45,20 +45,6 @@ const TABS: {
     ),
   },
   {
-    id: "stats",
-    label: "통계",
-    Icon: ({ active }) => (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
-        <path
-          d="M5 19V9M12 19V5M19 19v-7"
-          stroke="currentColor"
-          strokeWidth={active ? 2.2 : 1.8}
-          strokeLinecap="round"
-        />
-      </svg>
-    ),
-  },
-  {
     id: "all",
     label: "전체",
     Icon: ({ active }) => (
@@ -85,7 +71,7 @@ export function MobileBottomNav({ active, onChange }: Props) {
       className="fixed inset-x-0 bottom-0 z-30 border-t border-brand-border bg-brand-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
       aria-label="주요 메뉴"
     >
-      <ul className="mx-auto grid max-w-xl grid-cols-4">
+      <ul className="mx-auto grid max-w-xl grid-cols-3">
         {TABS.map((tab) => {
           const isActive = active === tab.id;
           return (

@@ -5,6 +5,7 @@ export function uiPrefStorageKey(userId: string, key: string) {
 }
 
 export const UI_PREF_KEYS = {
+  categoryExpanded: "categoryExpanded",
   weekdayExpanded: "weekdayExpanded",
   usageListVisible: "usageListVisible",
   lastSaveCardId: "lastSaveCardId",

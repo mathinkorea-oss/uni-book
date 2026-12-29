@@ -52,6 +52,7 @@ export function QueryFilterButtons({
 
 export type QuerySettingsFormProps = {
   field: QueryField;
+  showSort: boolean;
   periodPreset: PeriodPreset;
   viewMonth: ViewMonth;
   dateRange: DateRange | null;
@@ -78,6 +79,7 @@ export type QuerySettingsFormProps = {
 
 export function QuerySettingsForm({
   field,
+  showSort,
   periodPreset,
   viewMonth,
   dateRange,
@@ -156,44 +158,48 @@ export function QuerySettingsForm({
         </div>
       ) : null}
 
-      <div className="mb-2 flex gap-2">
-        <button
-          type="button"
-          aria-pressed={sortMode === "date"}
-          onClick={() => void onSortModeChange("date")}
-          className={`h-11 min-h-11 flex-1 rounded-[10px] px-2 text-sm font-medium ${
-            sortMode === "date"
-              ? "bg-brand-green text-white"
-              : "border border-brand-border bg-brand-surface text-brand-ink"
-          }`}
-        >
-          날짜순
-        </button>
-        <button
-          type="button"
-          aria-pressed={sortMode === "manual"}
-          onClick={() => void onSortModeChange("manual")}
-          disabled={!manualSortAllowed}
-          className={`h-11 min-h-11 flex-1 rounded-[10px] px-2 text-sm font-medium disabled:opacity-50 ${
-            sortMode === "manual"
-              ? "bg-brand-green text-white"
-              : "border border-brand-border bg-brand-surface text-brand-ink"
-          }`}
-        >
-          직접 정렬
-        </button>
-      </div>
+      {showSort ? (
+        <>
+          <div className="mb-2 flex gap-2">
+            <button
+              type="button"
+              aria-pressed={sortMode === "date"}
+              onClick={() => void onSortModeChange("date")}
+              className={`h-11 min-h-11 flex-1 rounded-[10px] px-2 text-sm font-medium ${
+                sortMode === "date"
+                  ? "bg-brand-green text-white"
+                  : "border border-brand-border bg-brand-surface text-brand-ink"
+              }`}
+            >
+              날짜순
+            </button>
+            <button
+              type="button"
+              aria-pressed={sortMode === "manual"}
+              onClick={() => void onSortModeChange("manual")}
+              disabled={!manualSortAllowed}
+              className={`h-11 min-h-11 flex-1 rounded-[10px] px-2 text-sm font-medium disabled:opacity-50 ${
+                sortMode === "manual"
+                  ? "bg-brand-green text-white"
+                  : "border border-brand-border bg-brand-surface text-brand-ink"
+              }`}
+            >
+              직접 정렬
+            </button>
+          </div>
 
-      {listFilterActive && sortMode === "manual" ? (
-        <p className="mb-2 text-sm text-brand-muted">
-          전체 카드·전체 분류에서만 순서를 변경할 수 있습니다.
-        </p>
-      ) : null}
+          {listFilterActive && sortMode === "manual" ? (
+            <p className="mb-2 text-sm text-brand-muted">
+              전체 카드·전체 분류에서만 순서를 변경할 수 있습니다.
+            </p>
+          ) : null}
 
-      {dateRange && !isSingleCalendarMonth(dateRange) && sortMode === "date" ? (
-        <p className="mb-2 text-sm text-brand-muted">
-          여러 달을 조회 중일 때는 날짜순만 사용할 수 있습니다.
-        </p>
+          {dateRange && !isSingleCalendarMonth(dateRange) && sortMode === "date" ? (
+            <p className="mb-2 text-sm text-brand-muted">
+              여러 달을 조회 중일 때는 날짜순만 사용할 수 있습니다.
+            </p>
+          ) : null}
+        </>
       ) : null}
     </div>
   );

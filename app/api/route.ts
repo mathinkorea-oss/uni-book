@@ -38,6 +38,7 @@ export async function POST(request: Request) {
 
   let body: {
     messages?: ChatMessageInput[];
+    mode?: "stats";
     sortMode?: "date" | "manual";
     cardId?: string | null;
     statsQuery?: {
@@ -71,7 +72,7 @@ export async function POST(request: Request) {
   if (isAuthError(auth)) return auth;
   const { supabase, user } = auth;
 
-  const intent = classifyChatIntent(last.content);
+  const intent = body.mode === "stats" ? "stats" : classifyChatIntent(last.content);
 
   if (intent === "stats") {
     try {
@@ -202,7 +203,7 @@ export async function POST(request: Request) {
 
     if (!body.cardId) {
       return NextResponse.json({
-        reply: "저장할 카드를 선택해 주세요. (월 선택 아래 카드 필터·저장 카드)",
+        reply: "홈의 ‘지출 직접 입력’에서 저장할 카드를 선택해 주세요.",
         extracted: null,
       });
     }

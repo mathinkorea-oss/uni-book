@@ -26,6 +26,9 @@ function ClipboardIcon() {
 import type { UserCardRow } from "@/lib/cards";
 
 type Props = {
+  manualOpen: boolean;
+  onToggleManual: () => void;
+  smsNotice: string;
   input: string;
   sending: boolean;
   onInputChange: (value: string) => void;
@@ -38,6 +41,9 @@ type Props = {
 };
 
 export function ExpenseRecordInput({
+  manualOpen,
+  onToggleManual,
+  smsNotice,
   input,
   sending,
   onInputChange,
@@ -70,71 +76,82 @@ export function ExpenseRecordInput({
         카드 문자 붙여넣기
       </button>
 
-      {cards.length > 0 ? (
-        <label className="mb-2 flex flex-col gap-1 text-sm text-brand-muted">
-          저장할 카드
-          <select
-            value={saveCardId}
-            onChange={(e) => onSaveCardIdChange?.(e.target.value)}
-            className="h-11 rounded-[10px] border border-brand-border bg-brand-surface px-3 text-base text-brand-ink"
-            aria-label="저장할 카드 선택"
-          >
-            {cards.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.display_name}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void onSubmit(e);
-        }}
-        className="flex min-w-0 items-center gap-2"
+      <button
+        type="button"
+        aria-expanded={manualOpen}
+        aria-controls="manual-expense-fields"
+        onClick={onToggleManual}
+        className="flex min-h-11 w-full items-center justify-between rounded-[10px] border border-brand-border px-3 text-sm font-semibold text-brand-ink"
       >
-        <input
-          id="expense-record-input"
-          ref={ref}
-          type="text"
-          enterKeyHint="send"
-          value={input}
-          onChange={(e) => onInputChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onCompositionStart={() => {
-            composingRef.current = true;
+        지출 직접 입력
+        <span aria-hidden>{manualOpen ? "−" : "+"}</span>
+      </button>
+      {!manualOpen && smsNotice ? (
+        <p role="status" className="mt-2 text-sm text-brand-green">{smsNotice}</p>
+      ) : null}
+      <div id="manual-expense-fields" hidden={!manualOpen} className="mt-3">
+        {cards.length > 0 ? (
+          <label className="mb-2 flex flex-col gap-1 text-sm text-brand-muted">
+            저장할 카드
+            <select
+              value={saveCardId}
+              onChange={(e) => onSaveCardIdChange?.(e.target.value)}
+              className="h-11 rounded-[10px] border border-brand-border bg-brand-surface px-3 text-base text-brand-ink"
+              aria-label="저장할 카드 선택"
+            >
+              {cards.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.display_name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void onSubmit(e);
           }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
-          }}
-          onFocus={() => {
-            window.setTimeout(() => {
-              ref.current?.scrollIntoView({
-                block: "nearest",
-                behavior: "smooth",
-              });
-            }, 280);
-          }}
-          disabled={sending}
-          placeholder="언제, 어디서, 얼마?"
-          aria-label="사용내역 직접 입력"
-          autoComplete="off"
-          className="box-border h-12 min-h-12 max-h-12 min-w-0 flex-1 overflow-x-auto rounded-[12px] border border-brand-border bg-brand-surface px-3 text-base leading-normal text-brand-ink outline-none placeholder:text-[#5c6560] focus:border-brand-green focus:ring-2 focus:ring-brand-green/20 disabled:opacity-70"
-        />
-        <button
-          type="submit"
-          disabled={sending || !input.trim()}
-          className="box-border inline-flex h-12 min-h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-[12px] bg-brand-green px-4 text-base font-medium text-white hover:bg-brand-green-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green/30 active:opacity-90 disabled:cursor-not-allowed disabled:bg-[#a8c4b4]"
+          className="flex min-w-0 items-center gap-2"
         >
-          {sending ? "기록 중…" : "기록하기"}
-        </button>
-      </form>
-      <p className="mt-2 text-xs leading-relaxed text-brand-muted">
-        지출 기록용입니다. 「가장 많이 쓴 분류는?」 같은 통계 질문은{" "}
-        <span className="text-brand-ink">통계</span> 탭 AI 통계에서 하세요.
-      </p>
+          <input
+            id="expense-record-input"
+            ref={ref}
+            type="text"
+            enterKeyHint="send"
+            value={input}
+            onChange={(e) => onInputChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+            onFocus={() => {
+              window.setTimeout(() => {
+                ref.current?.scrollIntoView({
+                  block: "nearest",
+                  behavior: "smooth",
+                });
+              }, 280);
+            }}
+            disabled={sending}
+            placeholder="언제, 어디서, 얼마?"
+            aria-label="사용내역 직접 입력"
+            autoComplete="off"
+            className="box-border h-12 min-h-12 max-h-12 min-w-0 flex-1 overflow-x-auto rounded-[12px] border border-brand-border bg-brand-surface px-3 text-base leading-normal text-brand-ink outline-none placeholder:text-[#5c6560] focus:border-brand-green focus:ring-2 focus:ring-brand-green/20 disabled:opacity-70"
+          />
+          <button
+            type="submit"
+            disabled={sending || !input.trim()}
+            className="box-border inline-flex h-12 min-h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-[12px] bg-brand-green px-4 text-base font-medium text-white hover:bg-brand-green-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green/30 active:opacity-90 disabled:cursor-not-allowed disabled:bg-[#a8c4b4]"
+          >
+            {sending ? "기록 중…" : "기록하기"}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

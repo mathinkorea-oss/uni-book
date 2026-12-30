@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import type { CategoryCode } from "@/lib/categories";
+import { useMemo, useState } from "react";
+import { suggestSmsCategory } from "@/lib/sms-category";
 import {
   categoriesForPicker,
   type UserCategoryRow,
@@ -31,9 +31,8 @@ type AnalyzeResult = {
   time: string;
   amount: number;
   merchant: string;
-  category_code: CategoryCode;
-  category_label: string;
-  category_needs_review: boolean;
+  previousCategory?: string | null;
+  categories: UserCategoryRow[];
   exactDuplicate?: DuplicateRow | null;
   duplicateReason?: "same_sms_text" | "same_payment_different_format" | null;
   fuzzyCandidates?: DuplicateRow[];
@@ -41,7 +40,6 @@ type AnalyzeResult = {
 };
 
 type Props = {
-  open: boolean;
   onClose: () => void;
   getSortMode: () => "date" | "manual";
   onSaved: (expense: ExpenseRow, date: string) => void;
@@ -56,13 +54,12 @@ function koreaYearNow() {
   );
 }
 
-export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
+export function CardSmsSheet({ onClose, getSortMode, onSaved }: Props) {
   const [rawText, setRawText] = useState("");
   const [step, setStep] = useState<"paste" | "pickCard" | "preview" | "notice">(
     "paste",
   );
   const [cards, setCards] = useState<UserCardRow[]>([]);
-  const [userCategories, setUserCategories] = useState<UserCategoryRow[]>([]);
   const [selectedCardId, setSelectedCardId] = useState("");
   const [installmentMonths, setInstallmentMonths] = useState<number | null>(null);
   const [cardMismatch, setCardMismatch] = useState(false);
@@ -70,14 +67,13 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeExpense, setNoticeExpense] = useState<DuplicateRow | null>(null);
   const [analysis, setAnalysis] = useState<AnalyzeResult | null>(null);
-  const [year, setYear] = useState(2026);
+  const [year, setYear] = useState(koreaYearNow);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [amount, setAmount] = useState("");
   const [merchant, setMerchant] = useState("");
   const [note, setNote] = useState("");
-  const [category, setCategory] = useState<CategoryCode>("other");
-  const [categoryUserSet, setCategoryUserSet] = useState(false);
+  const [manualCategory, setManualCategory] = useState<string | null>(null);
   const [fuzzyCandidates, setFuzzyCandidates] = useState<DuplicateRow[]>([]);
   const [pendingReRegister, setPendingReRegister] = useState(false);
   const [reRegisterPrompt, setReRegisterPrompt] = useState(false);
@@ -85,33 +81,12 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    void fetch("/api/cards")
-      .then((r) => r.json())
-      .then((data: { cards?: UserCardRow[] }) => {
-        const list = data.cards ?? [];
-        setCards(list);
-        setSelectedCardId("");
-      })
-      .catch(() => {});
-    void fetch("/api/user-categories")
-      .then((r) => r.json())
-      .then((data: { categories?: UserCategoryRow[] }) => {
-        setUserCategories(data.categories ?? []);
-      })
-      .catch(() => {});
-    setStep("paste");
-    setRawText("");
-    setAnalysis(null);
-    setNotice(null);
-    setNoticeExpense(null);
-    setFuzzyCandidates([]);
-    setPendingReRegister(false);
-    setReRegisterPrompt(false);
-    setError(null);
-    setYear(koreaYearNow());
-  }, [open]);
+  const categoryOptions = categoriesForPicker(analysis?.categories ?? []);
+  const suggestion = suggestSmsCategory(
+    merchant, note, categoryOptions,
+    merchant.trim() === analysis?.merchant.trim() ? analysis.previousCategory : null,
+  );
+  const category = manualCategory ?? suggestion.code;
 
   const dateLabel = useMemo(() => {
     if (!date) return "";
@@ -180,8 +155,8 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
       setTime(result.time);
       setAmount(String(result.amount));
       setMerchant(result.merchant);
-      setCategory(result.category_code);
-      setCategoryUserSet(false);
+      setNote("");
+      setManualCategory(null);
       setFuzzyCandidates(result.fuzzyCandidates ?? []);
       setPendingReRegister(Boolean(result.previouslyDeleted));
       setStep("preview");
@@ -211,7 +186,7 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
           description: merchant,
           note,
           category_code: category,
-          category_user_set: categoryUserSet,
+          category_user_set: manualCategory !== null,
           payment_time: time,
           sortMode: getSortMode(),
           confirmCardMismatch: confirmCardMismatch || undefined,
@@ -262,7 +237,6 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
     }
   }
 
-  if (!open) return null;
 
   return (
     <div
@@ -294,7 +268,11 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
                 승인 문자
                 <textarea
                   value={rawText}
-                  onChange={(e) => setRawText(e.target.value)}
+                  disabled={analyzing}
+                  onChange={(e) => {
+                    setRawText(e.target.value);
+                    setSelectedCardId("");
+                  }}
                   rows={8}
                   className="min-h-[10rem] resize-y rounded-[12px] border border-brand-border px-3.5 py-3 text-base leading-normal text-brand-ink placeholder:text-[#737B75] outline-none focus:border-brand-green focus:ring-2 focus:ring-brand-green/20"
                   placeholder="신한 법인카드 또는 KB국민카드 승인 문자를 붙여넣으세요"
@@ -480,22 +458,24 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
                   <select
                     value={category}
                     onChange={(e) => {
-                      setCategory(e.target.value as CategoryCode);
-                      setCategoryUserSet(true);
+                      setManualCategory(e.target.value);
                     }}
                     className="h-11 rounded-[10px] border border-brand-border px-3 text-base text-brand-ink"
                   >
-                    {categoriesForPicker(userCategories).map((c) => (
+                    <option value="" disabled>분류 선택</option>
+                    {categoryOptions.map((c) => (
                       <option key={c.code} value={c.code}>
                         {c.display_name}
                       </option>
                     ))}
                   </select>
                 </label>
+                {!category && <p className="text-sm text-brand-muted">{suggestion.hint}</p>}
                 <label className="flex flex-col gap-1 text-sm text-brand-muted">
                   메모 (선택)
                   <textarea
                     value={note}
+                    autoComplete="off"
                     onChange={(e) => setNote(e.target.value)}
                     rows={2}
                     placeholder="사용 목적, 참석자 등"
@@ -542,7 +522,7 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
                           </button>
                           <button
                             type="button"
-                            disabled={saving}
+                            disabled={saving || !category}
                             onClick={() =>
                               void savePayload({ confirmSeparate: true })
                             }
@@ -579,7 +559,7 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
                 {reRegisterPrompt ? (
                   <button
                     type="button"
-                    disabled={saving || fuzzyCandidates.length > 0}
+                    disabled={saving || !category || fuzzyCandidates.length > 0}
                     onClick={() =>
                       void savePayload({ confirmReRegister: true })
                     }
@@ -590,7 +570,7 @@ export function CardSmsSheet({ open, onClose, getSortMode, onSaved }: Props) {
                 ) : (
                   <button
                     type="button"
-                    disabled={saving || fuzzyCandidates.length > 0}
+                    disabled={saving || !category || fuzzyCandidates.length > 0}
                     onClick={() => void savePayload()}
                     className="box-border flex min-h-12 h-12 flex-1 shrink-0 items-center justify-center rounded-[12px] bg-brand-green text-base font-medium leading-none text-white disabled:opacity-60"
                   >

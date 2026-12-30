@@ -48,11 +48,6 @@ export function StatsAiAskPanel({
       <h3 id="stats-ai-heading" className="text-base font-semibold text-brand-ink">
         AI 통계
       </h3>
-      <p className="mt-1 text-sm leading-relaxed text-brand-muted">
-        아래 질문은{" "}
-        <strong className="font-medium text-brand-ink">조회 탭에서 설정한 기간·카드·분류</strong>
-        와 같은 범위의 저장 지출만 분석합니다. 홈 입력칸은 지출 <em>기록</em>용입니다.
-      </p>
       <p
         className="mt-2 rounded-[10px] bg-brand-saved-bg px-2.5 py-2 text-xs leading-relaxed text-brand-muted"
         role="note"

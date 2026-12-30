@@ -7,7 +7,7 @@ import { addMonths, formatMonthLabel, type ViewMonth } from "@/lib/month";
 type Props = {
   preset: PeriodPreset;
   viewMonth: ViewMonth;
-  range: DateRange;
+  range: DateRange | null;
   customStart: string;
   customEnd: string;
   customError: string | null;
@@ -37,7 +37,7 @@ export function PeriodRangeControl({
   onCustomStartChange,
   onCustomEndChange,
 }: Props) {
-  const periodCaption = formatPeriodLabel(preset, range, viewMonth);
+  const periodCaption = range ? formatPeriodLabel(preset, range, viewMonth) : "직접 선택";
 
   return (
     <div className="mb-3 space-y-2">
@@ -49,6 +49,7 @@ export function PeriodRangeControl({
           <button
             key={p.id}
             type="button"
+            aria-pressed={preset === p.id}
             onClick={() => onPresetChange(p.id)}
             className={`h-10 min-w-[4.5rem] flex-1 rounded-[10px] px-2 text-sm sm:flex-none ${
               preset === p.id

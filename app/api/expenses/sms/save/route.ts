@@ -1,9 +1,5 @@
 import { NextResponse } from "next/server";
-import { isCategoryCode } from "@/lib/categories";
-import {
-  resolveSelectableCategoryCode,
-  resolveUserCategoryCode,
-} from "@/lib/validate-category-code";
+import { resolveSelectableCategoryCode } from "@/lib/validate-category-code";
 import { resolveCategory } from "@/lib/classify-expense";
 import { buildExpenseDateIso } from "@/lib/parse-shinhan-sms";
 import { parseConfirmedYear } from "@/lib/sms-confirmed-year";
@@ -284,33 +280,15 @@ export async function POST(request: Request) {
     });
   }
 
-  let categoryCode: string;
-  if (body.category_user_set) {
-    const picked = await resolveSelectableCategoryCode(
-      supabase,
-      user.id,
-      body.category_code,
-    );
-    if (!picked.ok) {
-      return NextResponse.json({ error: picked.message }, { status: 400 });
-    }
-    categoryCode = picked.code;
-  } else {
-    categoryCode = await resolveUserCategoryCode(
-      supabase,
-      user.id,
-      body.category_code,
-    );
-  }
-  const classified = resolveCategory(
-    description,
-    body.note?.trim() ?? "",
-    isCategoryCode(categoryCode) ? categoryCode : null,
+  const fallback = resolveCategory(description, body.note?.trim() ?? "");
+  const picked = await resolveSelectableCategoryCode(
+    supabase, user.id, body.category_code || fallback.code,
   );
-  const finalCategoryCode = body.category_user_set ? categoryCode : classified.code;
-  const finalNeedsReview = body.category_user_set
-    ? false
-    : classified.needsReview;
+  if (!picked.ok) {
+    return NextResponse.json({ error: picked.message }, { status: 400 });
+  }
+  const finalCategoryCode = picked.code;
+  const finalNeedsReview = !body.category_user_set && picked.code === "other";
 
   let sortOrder: number | null = null;
   if (body.sortMode === "manual") {

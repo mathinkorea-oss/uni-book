@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   categoriesForPicker,
   resolveCategoryLabel,
@@ -19,10 +19,9 @@ import type { ExpenseRow } from "@/lib/supabase/client";
 import { expenseTextParts } from "@/lib/expense-parse";
 
 type Props = {
-  entry: ExpenseRow | null;
+  entry: ExpenseRow;
   cards: UserCardRow[];
   categoryOptions: UserCategoryRow[];
-  open: boolean;
   onClose: () => void;
   onSaved: (expense: ExpenseRow, previousDate: string) => void;
 };
@@ -31,42 +30,29 @@ export function ExpenseEditSheet({
   entry,
   cards,
   categoryOptions,
-  open,
   onClose,
   onSaved,
 }: Props) {
-  const [date, setDate] = useState("");
-  const [amount, setAmount] = useState("");
-  const [description, setDescription] = useState("");
-  const [note, setNote] = useState("");
-  const [category, setCategory] = useState<string>("other");
-  const [cardId, setCardId] = useState("");
+  const parts = expenseTextParts(entry);
+  const [date, setDate] = useState(entry.date);
+  const [amount, setAmount] = useState(String(entry.amount));
+  const [description, setDescription] = useState(parts.main);
+  const [note, setNote] = useState(parts.note ?? "");
+  const [category, setCategory] = useState(entry.category_code ?? "other");
+  const [selectedCard, setSelectedCard] = useState(entry.card_id);
+  const cardId = selectedCard ?? cards[0]?.id ?? "";
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!entry) return;
-    const parts = expenseTextParts(entry);
-    setDate(entry.date);
-    setAmount(String(entry.amount));
-    setDescription(parts.main);
-    setNote(parts.note ?? "");
-    setCategory(entry.category_code ?? "other");
-    setCardId(entry.card_id ?? cards[0]?.id ?? "");
-    setError(null);
-  }, [entry, cards]);
-
-  if (!open || !entry) return null;
 
   async function handleSave() {
     if (saving) return;
     setError(null);
     setSaving(true);
-    const previousDate = entry!.date;
-    const originalCode = entry!.category_code ?? "other";
+    const previousDate = entry.date;
+    const originalCode = entry.category_code ?? "other";
     const categoryChanged = category !== originalCode;
     try {
-      const res = await fetch(`/api/expenses/${entry!.id}`, {
+      const res = await fetch(`/api/expenses/${entry.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -102,6 +88,7 @@ export function ExpenseEditSheet({
         type="button"
         className="absolute inset-0 bg-black/40"
         aria-label="닫기"
+        disabled={saving}
         onClick={onClose}
       />
       <div
@@ -119,7 +106,7 @@ export function ExpenseEditSheet({
               카드
               <select
                 value={cardId}
-                onChange={(e) => setCardId(e.target.value)}
+                onChange={(e) => setSelectedCard(e.target.value)}
                 className="h-11 rounded-[10px] border border-brand-border bg-brand-surface px-3 text-base text-brand-ink"
                 aria-label="카드 선택"
               >
@@ -166,6 +153,7 @@ export function ExpenseEditSheet({
             메모
             <input
               value={note}
+              autoComplete="off"
               onChange={(e) => setNote(e.target.value)}
               className="h-11 rounded-[10px] border border-brand-border px-3 text-base text-brand-ink"
             />
@@ -200,6 +188,7 @@ export function ExpenseEditSheet({
         <div className="sticky bottom-0 mt-5 flex shrink-0 flex-col-reverse gap-2 border-t border-brand-border bg-brand-surface pt-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:flex-row">
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
             className="box-border flex min-h-12 h-12 flex-1 items-center justify-center rounded-[12px] border border-brand-border text-base"
           >

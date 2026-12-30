@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getCategoryLabel } from "@/lib/categories";
+import { suggestSmsCategory } from "@/lib/sms-category";
+import { ensureUserCategories } from "@/lib/user-categories-server";
 import { parseCardSms } from "@/lib/parse-card-sms";
 import { buildExpenseDateIso } from "@/lib/parse-shinhan-sms";
 import { parseConfirmedYear } from "@/lib/sms-confirmed-year";
@@ -139,8 +140,19 @@ export async function POST(request: Request) {
         semanticInput,
       );
 
-  const { suggestCategoryFromMerchant } = await import("@/lib/parse-shinhan-sms");
-  const category = suggestCategoryFromMerchant(parsed.data.merchant);
+  const [catalog, history] = await Promise.all([
+    ensureUserCategories(supabase),
+    supabase.from("expenses").select("category_code")
+      .eq("user_id", user.id).eq("description", parsed.data.merchant.trim())
+      .eq("category_user_set", true)
+      .order("created_at", { ascending: false }).order("id", { ascending: false })
+      .limit(1).maybeSingle(),
+  ]);
+  if (catalog.error) {
+    return NextResponse.json({ error: "분류 목록을 불러오지 못했습니다. 다시 시도해 주세요." }, { status: 500 });
+  }
+  const previousCategory = history.data?.category_code ?? null;
+  const category = suggestSmsCategory(parsed.data.merchant, "", catalog.categories, previousCategory);
 
   return NextResponse.json({
     fingerprint,
@@ -159,9 +171,11 @@ export async function POST(request: Request) {
     amount: parsed.data.amount,
     installmentMonths: parsed.data.installmentMonths,
     merchant: parsed.data.merchant,
-    category_code: category.code,
-    category_label: getCategoryLabel(category.code),
-    category_needs_review: category.needsReview,
+    categories: catalog.categories,
+    previousCategory,
+    category_code: category.code || "other",
+    category_label: catalog.categories.find((item) => item.code === category.code)?.display_name ?? "기타",
+    category_needs_review: !category.code,
     exactDuplicate: exact,
     duplicateReason: exactSemantic
       ? "same_payment_different_format"

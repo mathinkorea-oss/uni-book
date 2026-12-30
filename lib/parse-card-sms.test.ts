@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { suggestSmsCategory } from "./sms-category";
 import { CARD_CODES } from "./cards";
 import { parseCardSms } from "./parse-card-sms";
 import { parseShinhanCorporateSms } from "./parse-shinhan-sms";
@@ -83,5 +84,25 @@ describe("parseCardSms", () => {
     assert.equal(r.ok, false);
     if (r.ok) return;
     assert.equal(r.error.kind, "cancel");
+  });
+});
+describe("SMS category suggestions", () => {
+  const options = [
+    { code: "meal", display_name: "식사", is_active: true, is_builtin: true },
+    { code: "custom_bath", display_name: "사우나", is_active: true, is_builtin: false },
+    { code: "other", display_name: "기타", is_active: true, is_builtin: true },
+  ];
+  it("uses an active sauna category for the example merchant or a memo", () => {
+    assert.equal(suggestSmsCategory("하늘공원불한증막사", "", options).code, "custom_bath");
+    assert.equal(suggestSmsCategory("하늘공원", "사우나", options).code, "custom_bath");
+  });
+  it("prefers an explicit merchant choice and skips inactive categories", () => {
+    assert.equal(suggestSmsCategory("하늘공원불한증막사", "", options, "meal").code, "meal");
+    const active = options.filter((option) => option.code !== "custom_bath");
+    assert.equal(suggestSmsCategory("하늘공원불한증막사", "", active, "custom_bath").code, "");
+  });
+  it("recognizes restaurants and keeps unknown merchants open for selection", () => {
+    assert.equal(suggestSmsCategory("진돗가비불쭈꾸미 평택만", "", options).code, "meal");
+    assert.equal(suggestSmsCategory("알수없는가맹점", "", options).code, "");
   });
 });

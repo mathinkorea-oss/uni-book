@@ -47,19 +47,19 @@ export function classifyByRules(
   if (/학생\s*간식|간식|햄버거|피자|도시락/.test(text) && /학생/.test(text)) {
     return { code: "student_snack", needsReview: false, source: "rule" };
   }
-  if (/점심|저녁|식사|밥|식대|음식/.test(text) && !/접대/.test(text)) {
+  if (/점심|저녁|식사|밥|식대|음식|식당|국수|찌개|쭈꾸미|주꾸미|국밥|설렁탕|칼국수|초밥|분식|중화요리/.test(text) && !/접대/.test(text)) {
     return { code: "meal", needsReview: false, source: "rule" };
   }
-  if (/교보문고|서점|문구|도서|책|노트/.test(text)) {
+  if (/교보문고|영풍문고|알라딘|예스24|서점|문구|도서|책|노트/.test(text)) {
     return { code: "books_stationery", needsReview: false, source: "rule" };
   }
-  if (/문제은행|학습도구|수학.*(도구|프로그램)|이루마|콴다/.test(text)) {
+  if (/문제은행|학습도구|수학.*(도구|프로그램)|이루마|콴다|매쓰플랫/.test(text)) {
     return { code: "math_tools", needsReview: false, source: "rule" };
   }
   if (/chatgpt|openai|claude|gemini|ai\s*서비스|구독료/.test(text)) {
     return { code: "ai_service", needsReview: false, source: "rule" };
   }
-  if (/주유|교통|택시|주차|차량|톨게이트/.test(text)) {
+  if (/주유|교통|택시|주차|차량|톨게이트|하이패스|철도|코레일/.test(text)) {
     return { code: "transport", needsReview: false, source: "rule" };
   }
   if (/골프|그린피|cc\b/.test(text)) {

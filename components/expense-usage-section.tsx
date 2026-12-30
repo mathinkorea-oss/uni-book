@@ -1217,11 +1217,11 @@ export function ExpenseUsageSection({
         />
       ) : null}
 
-      <ExpenseEditSheet
+      {editEntry && <ExpenseEditSheet
+        key={editEntry.id}
         entry={editEntry}
         cards={cards}
         categoryOptions={filterCategoryOptions}
-        open={Boolean(editEntry)}
         onClose={() => setEditEntry(null)}
         onSaved={(expense, previousDate) => {
           if (expense.card_id) persistSaveCardId(expense.card_id);
@@ -1234,7 +1234,7 @@ export function ExpenseUsageSection({
           reload();
           onAlertsRefresh?.();
         }}
-      />
+      />}
     </div>
   );
 }

@@ -431,14 +431,13 @@ export default function Home() {
 
       <MobileBottomNav active={mobileTab} onChange={selectTab} />
 
-      <CardSmsSheet
-        open={cardSmsOpen}
+      {cardSmsOpen && <CardSmsSheet
         onClose={() => setCardSmsOpen(false)}
         getSortMode={() => usageRef.current?.getSortMode() ?? "date"}
         onSaved={(expense, date) => {
           handleCardSmsSaved(date, expense.card_id);
         }}
-      />
+      />}
 
       <SpendingAlertInboxSheet
         open={inboxOpen}
